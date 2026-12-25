@@ -4,6 +4,7 @@ const assert = require('node:assert');
 const E = require('../assets/js/sd-engine.js');
 require('../assets/js/model-data.js');
 const reference = require('./python-reference.json');
+const removed = new Set(globalThis.ANDREW_MODEL.removed.elements);
 
 for (const [name, sc] of Object.entries(reference.scenarios)) {
   test(`matches Python: ${name}`, () => {
@@ -15,6 +16,7 @@ for (const [name, sc] of Object.entries(reference.scenarios)) {
     for (const [week, row] of Object.entries(sc.rows)) {
       const k = r.times.indexOf(+week);
       reference.columns.forEach((c, i) => {
+        if (removed.has(c)) return;
         const got = r.series[r.ids.indexOf(c)][k];
         assert.ok(Math.abs(got - row[i]) <= 1e-10 * Math.max(1, Math.abs(row[i])), `${c} at week ${week}: ${got} is not ${row[i]}`);
       });

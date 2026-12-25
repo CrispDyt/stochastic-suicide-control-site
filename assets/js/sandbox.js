@@ -3,7 +3,7 @@
 (function () {
   'use strict';
   const E = window.SDEngine;
-  const STORE = 'suicide-control-sandbox-v1';
+  const STORE = 'suicide-control-sandbox-v2', OLD_STORE = 'suicide-control-sandbox-v1';
   const $ = (id) => document.getElementById(id);
   const SVGNS = 'http://www.w3.org/2000/svg';
 
@@ -36,7 +36,7 @@
   let undo = [], redo = [];
   let check = { errors: [], deps: {} };
   let now = null, base = null, original = null, week = Infinity; // Infinity: the last week
-  const DEFAULT_CHARTS = ['annual_attempts', 'annualised_deaths', '@selected'];
+  const DEFAULT_CHARTS = ['annualised_attempt_rate', 'annualised_deaths', '@selected'];
   let charts = DEFAULT_CHARTS.slice();
 
   function index() {
@@ -105,6 +105,7 @@
       const o = { id: id(e.id), type: e.type, name: str(e.name), eqn: str(e.eqn), x: n(e.x), y: n(e.y) };
       if (e.label) o.label = str(e.label);
       if (e.doc) o.doc = str(e.doc);
+      if (e.hidden) o.hidden = true;
       if (['top', 'bottom', 'left', 'right'].includes(e.side)) o.side = e.side;
       if (e.gf) o.gf = { x0: n(e.gf.x0), x1: n(e.gf.x1), y0: n(e.gf.y0), y1: n(e.gf.y1), y: list(e.gf.y).map(n) };
       if (o.gf && (o.gf.y.length < 2 || o.gf.x1 <= o.gf.x0)) bad(`The graph of ${o.name} is not usable`);
@@ -127,6 +128,27 @@
     const links = list(raw.links || []).map((l) => { if (!ids.has(l.from) || !known.has(l.to)) bad('A connector points to a missing element'); return { id: id(l.id), from: l.from, to: l.to, bend: clamp(n(l.bend), -150, 150) }; });
     const frames = list(raw.frames || []).map((f) => ({ id: id(f.id), name: str(f.name), x: n(f.x), y: n(f.y), w: n(f.w), h: n(f.h), members: list(f.members || []).filter((m) => known.has(m)) }));
     return { name: str(raw.name || 'Model'), sim, elements, ghosts, links, frames };
+  }
+
+  /* Versions saved before the scratch area was taken off the canvas: take it
+     off there too. Anything the person's own equations use is kept, unseen. */
+  function dropScratch(model) {
+    const { removed, elements } = window.ANDREW_MODEL, off = new Set([...removed.ghosts, ...removed.frames]);
+    const hide = new Set([...removed.elements, ...elements.filter((e) => e.hidden).map((e) => e.id)]);
+    for (const e of model.elements) if (hide.has(e.id)) e.hidden = true;
+    const spare = new Set(removed.elements);
+    for (let again = true; again;) {
+      again = false;
+      const deps = E.compile(model).deps, used = new Set(model.elements.flatMap((e) => (spare.has(e.id) ? [] : deps[e.id])));
+      for (const id of [...spare]) if (used.has(id)) { spare.delete(id); again = true; }
+    }
+    model.elements = model.elements.filter((e) => !spare.has(e.id));
+    const shown = new Set(model.elements.filter((e) => !e.hidden).map((e) => e.id));
+    model.ghosts = model.ghosts.filter((g) => !off.has(g.id) && !spare.has(g.of));
+    model.ghosts.forEach((g) => shown.add(g.id));
+    model.links = model.links.filter((l) => shown.has(l.from) && shown.has(l.to));
+    model.frames = model.frames.filter((f) => !off.has(f.id));
+    return model;
   }
 
   /* ---------- history, saving, running ---------- */
@@ -410,13 +432,13 @@
   function draw(id) {
     if (linkById.has(id)) drawLink(linkById.get(id));
     else if (frameById.has(id)) drawFrame(frameById.get(id));
-    else { const e = anyId(id); if (e) { if (e.type === 'flow') drawPipe(e); else drawNode(e); } }
+    else { const e = anyId(id); if (e && !e.hidden) { if (e.type === 'flow') drawPipe(e); else drawNode(e); } }
   }
   function drawAll() {
     for (const layer of ['frames', 'links', 'pipes', 'nodes']) $(layer).replaceChildren();
     dom.clear();
     M.frames.forEach(drawFrame); M.links.forEach(drawLink);
-    M.elements.forEach((e) => (e.type === 'flow' ? drawPipe(e) : drawNode(e)));
+    M.elements.forEach((e) => { if (!e.hidden) { if (e.type === 'flow') drawPipe(e); else drawNode(e); } });
     M.ghosts.forEach(drawNode);
     $('findList').replaceChildren(...M.elements.map((e) => h('option', { value: title(e) })));
     $('modelName').textContent = M.name;
@@ -428,6 +450,7 @@
     const box = $('overlay'); box.replaceChildren();
     if (sel.size !== 1) return;
     const id = [...sel][0], f = byId.get(id), l = linkById.get(id);
+    if (f && f.hidden) return;
     if (f && f.type === 'flow') f.pts.forEach((p, i) => { if (i === 0 || i === f.pts.length - 1) box.append(s('circle', { class: 'handle', cx: p[0], cy: p[1], r: 5, 'data-handle': i ? 1 : 0 })); });
     if (l) { const m = arc(l).mid; box.append(s('circle', { class: 'handle', cx: r1(m[0]), cy: r1(m[1]), r: 5, 'data-bend': 1 })); }
   }
@@ -435,7 +458,7 @@
   function bounds() {
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
     const add = (x, y) => { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); };
-    for (const e of [...M.elements, ...M.ghosts]) { if (detail === 'core' && (!e.type || e.type === 'aux')) continue; add(e.x, e.y); if (e.pts) e.pts.forEach((p) => add(p[0], p[1])); }
+    for (const e of [...M.elements, ...M.ghosts]) { if (e.hidden || (detail === 'core' && (!e.type || e.type === 'aux'))) continue; add(e.x, e.y); if (e.pts) e.pts.forEach((p) => add(p[0], p[1])); }
     if (detail === 'full') for (const f of M.frames) { add(f.x, f.y); add(f.x + f.w, f.y + f.h); }
     return x0 === Infinity ? { x: 0, y: 0, w: 900, h: 600 } : { x: x0 - 60, y: y0 - 50, w: x1 - x0 + 120, h: y1 - y0 + 110 };
   }
@@ -465,7 +488,7 @@
     miniBox = bounds();
     const m = $('mini'); m.setAttribute('viewBox', [miniBox.x, miniBox.y, miniBox.w, miniBox.h].map(r1).join(' '));
     m.replaceChildren(...M.frames.map((f) => s('rect', { class: 'f', x: f.x, y: f.y, width: f.w, height: f.h })),
-      ...M.elements.filter((e) => e.type === 'stock').map((e) => s('rect', { class: 's', x: e.x - 30, y: e.y - 24, width: 60, height: 48 })), s('rect', { class: 'v', 'stroke-width': 14 }));
+      ...M.elements.filter((e) => e.type === 'stock' && !e.hidden).map((e) => s('rect', { class: 's', x: e.x - 30, y: e.y - 24, width: 60, height: 48 })), s('rect', { class: 'v', 'stroke-width': 14 }));
     miniView();
   }
   function miniView() {
@@ -487,7 +510,12 @@
     if (charts.includes('@selected')) drawCharts();
   }
   function go(id) {
-    const e = anyId(id); if (!e) return;
+    let e = anyId(id); if (!e) return;
+    if (e.hidden) { // no place of its own on the canvas: show a ghost of it, or only its details
+      const g = M.ghosts.find((o) => o.of === id);
+      if (!g) return select([id]);
+      e = g; id = g.id;
+    }
     if (detail === 'core' && e.type !== 'stock' && e.type !== 'flow') setDetail('full');
     const a = area(); view.k = Math.max(view.k, 1); view.x = a.width / 2 - e.x * view.k; view.y = a.height / 2 - e.y * view.k; look();
     select([id]);
@@ -565,7 +593,10 @@
     const used = new Set(check.deps[e.id] || []);
     if (check.errors.some((x) => x.id === e.id) || e.type === 'stock') return;
     M.links = M.links.filter((l) => l.to !== e.id || used.has(real(l.from).id));
-    for (const d of used) if (!M.links.some((l) => l.to === e.id && real(l.from).id === d)) { M.links.push({ id: newId('l'), from: d, to: e.id, bend: 28 }); index(); }
+    for (const d of used) if (!e.hidden && !M.links.some((l) => l.to === e.id && real(l.from).id === d)) {
+      const from = byId.get(d).hidden ? (M.ghosts.find((g) => g.of === d) || {}).id : d;
+      if (from) { M.links.push({ id: newId('l'), from, to: e.id, bend: 28 }); index(); }
+    }
     index();
   }
   function setEquation(e, field, text) {
@@ -760,7 +791,7 @@
     const box = s('rect', { class: 'marquee' }); let q = p;
     return {
       move: (e, w) => { q = w; box.setAttribute('x', Math.min(p[0], q[0])); box.setAttribute('y', Math.min(p[1], q[1])); box.setAttribute('width', Math.abs(q[0] - p[0])); box.setAttribute('height', Math.abs(q[1] - p[1])); if (!box.parentNode) $('overlay').append(box); },
-      up: () => { box.remove(); const x0 = Math.min(p[0], q[0]), x1 = Math.max(p[0], q[0]), y0 = Math.min(p[1], q[1]), y1 = Math.max(p[1], q[1]); select([...M.elements, ...M.ghosts].filter((e) => (detail === 'full' || e.type === 'stock' || e.type === 'flow') && e.x >= x0 && e.x <= x1 && e.y >= y0 && e.y <= y1).map((e) => e.id)); },
+      up: () => { box.remove(); const x0 = Math.min(p[0], q[0]), x1 = Math.max(p[0], q[0]), y0 = Math.min(p[1], q[1]), y1 = Math.max(p[1], q[1]); select([...M.elements, ...M.ghosts].filter((e) => !e.hidden && (detail === 'full' || e.type === 'stock' || e.type === 'flow') && e.x >= x0 && e.x <= x1 && e.y >= y0 && e.y <= y1).map((e) => e.id)); },
       cancel: () => box.remove(),
     };
   }
@@ -1003,7 +1034,7 @@
     const e = real(id), ghost = ghostById.has(id), src = byId.get(srcOf.get(e.id)), out = [];
     const main = e.type === 'flow' && src && src.conveyor !== undefined && !e.leak;
     const kind = { stock: e.conveyor !== undefined ? 'Conveyor stock' : 'Stock', flow: 'Flow', aux: isSwitch(e) ? 'Policy switch' : isConst(e) ? 'Constant' : e.gf ? 'Graph function' : 'Converter' }[e.type];
-    out.push(h('h2', {}, title(e)), h('p', { class: 'kind' }, kind + (ghost ? ', shown here as a ghost' : '')));
+    out.push(h('h2', {}, title(e)), h('p', { class: 'kind' }, kind + (e.hidden ? ', calculated in the background' : ghost ? ', shown here as a ghost' : '')));
     out.push(field('Value at the time shown', h('div', { class: 'now' }, valueNow(e)), 'div'));
     check.errors.filter((x) => x.id === e.id).forEach((x) => out.push(h('p', { class: 'err' }, x.message)));
     out.push(field('Name', h('input', { type: 'text', value: e.name, onchange: (ev) => rename(e, ev.target.value) })));
@@ -1047,7 +1078,7 @@
     if (users.length) out.push(field('Used by', h('div', { class: 'chips' }, users.map((o) => chip(o.id, () => go(o.id)))), 'div'));
     if (e.doc) out.push(field('Notes', h('p', {}, e.doc), 'div'));
     out.push(h('div', { class: 'chips' },
-      ghost ? h('button', { type: 'button', onclick: () => go(e.id) }, 'Go to the original') : h('button', { type: 'button', onclick: () => { remember(); const g = { id: newId('g'), of: e.id, x: r1(e.x + 70), y: r1(e.y + 50) }; M.ghosts.push(g); index(); drawNode(g); select([g.id]); saveSoon(); } }, 'Make a ghost'),
+      ghost ? (e.hidden ? null : h('button', { type: 'button', onclick: () => go(e.id) }, 'Go to the original')) : h('button', { type: 'button', onclick: () => { remember(); const a = area(), g = { id: newId('g'), of: e.id, x: r1(e.hidden ? (a.width / 2 - view.x) / view.k : e.x + 70), y: r1(e.hidden ? (a.height / 2 - view.y) / view.k : e.y + 50) }; M.ghosts.push(g); index(); drawNode(g); select([g.id]); saveSoon(); } }, e.hidden ? 'Show on the canvas' : 'Make a ghost'),
       h('button', { type: 'button', class: 'danger', onclick: removeSelected }, ghost ? 'Delete ghost' : 'Delete')));
     const pane = box.parentElement, same = box.dataset.for === id, top = pane.scrollTop;
     box.dataset.for = id; box.replaceChildren(...out); pane.scrollTop = same ? top : 0;
@@ -1130,7 +1161,8 @@
   /* ---------- start ---------- */
 
   let kept = null;
-  try { const text = localStorage.getItem(STORE); if (text) kept = readModel(JSON.parse(text)); } catch (err) { kept = null; }
+  try { const text = localStorage.getItem(STORE), old = !text && localStorage.getItem(OLD_STORE);
+    if (text) kept = readModel(JSON.parse(text)); else if (old) kept = dropScratch(readModel(JSON.parse(old))); } catch (err) { kept = null; }
   setTool('select'); historyButtons();
   simulate(window.ANDREW_MODEL, (msg) => { if (msg.result) { original = wrap(msg.result); if (!base) base = original; showResults(); } });
   load(kept || clone(window.ANDREW_MODEL), false);

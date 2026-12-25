@@ -19,6 +19,14 @@ OUT = Path(__file__).resolve().parents[1] / "assets" / "js" / "model-data.js"
 DT_LITERAL = "0.038461538461538464"  # 1/26, written into the PySD copy in place of DT
 
 
+# The scratch area at the far right of the STELLA canvas is not shown.
+SCRATCH_X = 4400
+# Scratch elements that nothing outside the scratch area uses. The rest of the
+# area still feeds the model, so it is kept with "hidden": true.
+UNUSED = {"annual_attempts", "weekly_attempts", "annual_suicides", "Suicide_rate_per_100K",
+          "becoming_distressed", "No_Follow_up", "Pop_Proj", "Proj_time"}
+
+
 def tag(el):
     return el.tag.rsplit("}", 1)[-1]
 
@@ -133,6 +141,21 @@ def build(folder):
     missing = [e["id"] for e in elements if "x" not in e]
     if missing:
         raise ValueError(f"No canvas position for {missing}")
+
+    removed = {"elements": sorted(UNUSED),
+               "ghosts": [g["id"] for g in ghosts if g["x"] > SCRATCH_X],
+               "frames": [f["id"] for f in frames if f["x"] > SCRATCH_X]}
+    elements = [e for e in elements if e["id"] not in UNUSED]
+    for e in elements:
+        words = set(re.findall(r"\w+", e["eqn"] + " " + e.get("conveyor", "")))
+        if words & UNUSED:
+            raise ValueError(f"{e['id']} uses a removed element")
+        if e["x"] > SCRATCH_X:
+            e["hidden"] = True
+    ghosts = [g for g in ghosts if g["x"] <= SCRATCH_X]
+    frames = [f for f in frames if f["x"] <= SCRATCH_X]
+    shown = {e["id"] for e in elements if not e.get("hidden")} | {g["id"] for g in ghosts}
+    links = [k for k in links if k["from"] in shown and k["to"] in shown]
     specs = root.find(NS + "sim_specs")
     dt = specs.find(NS + "dt")
     steps = float(dt.text) if dt.get("reciprocal") == "true" else 1 / float(dt.text)
@@ -140,7 +163,7 @@ def build(folder):
         "name": "Western Sydney model (WW v7.12)",
         "sim": {"start": float(specs.findtext(NS + "start")), "stop": float(specs.findtext(NS + "stop")),
                 "stepsPerUnit": int(steps), "unit": "week", "epoch": 2016.5, "unitsPerYear": 52},
-        "elements": elements, "ghosts": ghosts, "links": links, "frames": frames,
+        "elements": elements, "ghosts": ghosts, "links": links, "frames": frames, "removed": removed,
     }
 
 
