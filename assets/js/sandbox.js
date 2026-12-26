@@ -3,7 +3,7 @@
 (function () {
   'use strict';
   const E = window.SDEngine;
-  const STORE = 'suicide-control-sandbox-v2', OLD_STORE = 'suicide-control-sandbox-v1';
+  const STORE = 'suicide-control-sandbox-v3', OLD_STORES = ['suicide-control-sandbox-v2', 'suicide-control-sandbox-v1'];
   const $ = (id) => document.getElementById(id);
   const SVGNS = 'http://www.w3.org/2000/svg';
 
@@ -130,8 +130,8 @@
     return { name: str(raw.name || 'Model'), sim, elements, ghosts, links, frames };
   }
 
-  /* Versions saved before the scratch area was taken off the canvas: take it
-     off there too. Anything the person's own equations use is kept, unseen. */
+  /* Versions saved before the right of the canvas was cleared: clear it there
+     too. Anything the person's own equations use is kept, unseen. */
   function dropScratch(model) {
     const { removed, elements } = window.ANDREW_MODEL, off = new Set([...removed.ghosts, ...removed.frames]);
     const hide = new Set([...removed.elements, ...elements.filter((e) => e.hidden).map((e) => e.id)]);
@@ -144,7 +144,7 @@
     }
     model.elements = model.elements.filter((e) => !spare.has(e.id));
     const shown = new Set(model.elements.filter((e) => !e.hidden).map((e) => e.id));
-    model.ghosts = model.ghosts.filter((g) => !off.has(g.id) && !spare.has(g.of));
+    model.ghosts = model.ghosts.filter((g) => !(off.has(g.id) && g.x > removed.beyond) && !spare.has(g.of));
     model.ghosts.forEach((g) => shown.add(g.id));
     model.links = model.links.filter((l) => shown.has(l.from) && shown.has(l.to));
     model.frames = model.frames.filter((f) => !off.has(f.id));
@@ -195,7 +195,7 @@
   const wrap = (result) => Object.assign(result, { at: new Map(result.ids.map((id, i) => [id, i])) });
 
   let runTimer, latest = 0;
-  function changed() { validate(); saveSoon(); if ($('auto').checked) { clearTimeout(runTimer); runTimer = setTimeout(run, 160); } else status('Changed since the last run'); }
+  function changed() { traces.clear(); validate(); saveSoon(); if ($('auto').checked) { clearTimeout(runTimer); runTimer = setTimeout(run, 160); } else status('Changed since the last run'); }
   function validate() {
     const before = new Set(check.errors.map((e) => e.id));
     check = E.compile(M);
@@ -214,6 +214,7 @@
       const last = now.times[now.times.length - 1];
       status(`Ran ${last - now.times[0]} ${M.sim.unit}s in ${((last - now.times[0]) * M.sim.stepsPerUnit).toLocaleString('en-AU')} steps`);
       showResults();
+      if (detail === 'paths') tracePolicy();
     });
     latest = id;
   }
@@ -347,7 +348,7 @@
   /* ---------- drawing ---------- */
 
   const dom = new Map(); // id -> svg group
-  function put(layer, id, el) { const old = dom.get(id); if (old) old.replaceWith(el); else $(layer).append(el); dom.set(id, el); }
+  function put(layer, id, el) { onTrace(id, el); const old = dom.get(id); if (old) old.replaceWith(el); else $(layer).append(el); dom.set(id, el); }
 
   function labelLines(e) {
     if (e.label) return e.label.split('\n').map((x) => x.trim()).filter(Boolean).flatMap((x) => fold(x, 30));
@@ -468,10 +469,11 @@
     $('dots').setAttribute('patternTransform', `translate(${view.x} ${view.y}) scale(${view.k})`);
     $('canvas').classList.toggle('far', view.k < 0.42);
     $('canvas').classList.toggle('core', detail === 'core');
+    $('world').style.setProperty('--label', clamp(0.8 / view.k, 1, 2).toFixed(2));
     miniView();
   }
   function frameOn(b, maxK) {
-    const a = area(), left = 86; // the palette covers the left edge
+    const a = area(), left = detail === 'paths' ? 0 : 86; // the palette covers the left edge
     view.k = clamp(Math.min((a.width - left) / b.w, a.height / b.h), 0.08, maxK || 1.6);
     view.x = left + (a.width - left - b.w * view.k) / 2 - b.x * view.k; view.y = (a.height - b.h * view.k) / 2 - b.y * view.k;
     look();
@@ -496,7 +498,7 @@
     const a = area(); v.setAttribute('x', -view.x / view.k); v.setAttribute('y', -view.y / view.k); v.setAttribute('width', a.width / view.k); v.setAttribute('height', a.height / view.k);
   }
 
-  function refresh() { validate(); drawAll(); look(); inspector(); levers(); changed(); }
+  function refresh() { traces.clear(); if (detail === 'paths' && !canTrace()) setDetail('full'); $('pathsButton').hidden = !canTrace(); validate(); drawAll(); look(); inspector(); levers(); changed(); }
 
   /* ---------- selection ---------- */
 
@@ -511,6 +513,7 @@
   }
   function go(id) {
     let e = anyId(id); if (!e) return;
+    if (onDiagram()) { onModel = fromDiagram = true; showDiagram(); drawAll(); drawJumps(); }
     if (e.hidden) { // no place of its own on the canvas: show a ghost of it, or only its details
       const g = M.ghosts.find((o) => o.of === id);
       if (!g) return select([id]);
@@ -522,8 +525,10 @@
     const g = dom.get(id); if (g) { g.classList.add('found'); setTimeout(() => g.classList.remove('found'), 1200); }
   }
   function setDetail(d) {
-    detail = d; document.querySelectorAll('[data-detail]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.detail === d));
-    mini(); look();
+    const from = detail; detail = d; document.querySelectorAll('[data-detail]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.detail === d));
+    if ((d === 'paths') !== (from === 'paths')) { trace = null; onModel = false; sel.clear(); if (d === 'paths') setTool('select'); drawAll(); inspector(); levers(); }
+    showDiagram(); document.body.classList.toggle('paths', d === 'paths'); mini(); look();
+    if (d === 'paths') tracePolicy(); else if (from === 'paths' && M.elements.length) home();
   }
 
   /* ---------- edits ---------- */
@@ -667,6 +672,7 @@
     if (touches.size === 2) { if (act && act.cancel) act.cancel(); act = pinch(); return; }
     if (act) return;
     const p = world(ev), id = hit(ev), t = ev.target;
+    if (onDiagram()) { const step = t.closest('[data-step]'); act = pan(ev, step && (() => go(step.dataset.step))); return; }
     if (ev.button === 1) act = pan(ev);
     else if (tool === 'stock' || tool === 'aux') { ev.preventDefault(); act = { up: (e2) => { const q = world(e2); addNode(tool, q[0], q[1]); } }; }
     else if (tool === 'flow' || tool === 'link') act = wire(p, id);
@@ -692,10 +698,10 @@
   canvas.addEventListener('pointerup', finish); canvas.addEventListener('pointercancel', finish);
   canvas.addEventListener('wheel', (ev) => { ev.preventDefault(); const a = area(); zoom(Math.exp(-clamp(ev.deltaY * (ev.deltaMode ? 30 : 1), -120, 120) * (ev.ctrlKey ? 0.008 : 0.0022)), ev.clientX - a.left, ev.clientY - a.top); }, { passive: false });
 
-  function pan(ev) {
+  function pan(ev, click) {
     const x = ev.clientX - view.x, y = ev.clientY - view.y, x0 = ev.clientX, y0 = ev.clientY; let moved = false;
     canvas.classList.add('panning');
-    return { move: (e) => { if (Math.hypot(e.clientX - x0, e.clientY - y0) > 3) moved = true; view.x = e.clientX - x; view.y = e.clientY - y; later(look); }, up: () => { if (!moved && sel.size) select([]); } };
+    return { move: (e) => { if (Math.hypot(e.clientX - x0, e.clientY - y0) > 3) moved = true; view.x = e.clientX - x; view.y = e.clientY - y; later(look); }, up: () => { if (moved) return; if (click) click(); else if (sel.size) select([]); } };
   }
   function pinch() {
     const get = () => { const [a, b] = [...touches.values()], r = area(); return { d: Math.hypot(a[0] - b[0], a[1] - b[1]) || 1, x: (a[0] + b[0]) / 2 - r.left, y: (a[1] + b[1]) / 2 - r.top }; };
@@ -832,7 +838,7 @@
     if ((ev.ctrlKey || ev.metaKey) && k === 'y') { ev.preventDefault(); travel(redo, undo); return; }
     if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
     if (ev.key === 'Escape') { setTool('select'); select([]); }
-    else if (ev.target !== canvas && ev.target !== document.body) return;
+    else if (onDiagram() || (ev.target !== canvas && ev.target !== document.body)) return;
     else if (ev.key === 'Delete' || ev.key === 'Backspace') { ev.preventDefault(); removeSelected(); }
     else if (ev.key.startsWith('Arrow') && sel.size) {
       ev.preventDefault(); const d = ev.shiftKey ? 20 : 4; remember();
@@ -1002,6 +1008,7 @@
       out.push(h('div', { class: 'lever' },
         h('div', { class: 'row' }, h('input', { type: 'checkbox', class: 'switch', role: 'switch', id, checked: +e.eqn === 1, onchange: () => setValue(e, 1 - +e.eqn) }),
           h('label', { class: 'name', for: id }, NAMES[e.id] || title(e)),
+          canTrace() ? h('button', { type: 'button', class: 'more', 'aria-pressed': String(detail === 'paths' && policy === e.id), 'aria-label': `Show the path of ${NAMES[e.id] || title(e)}`, title: 'Show how this policy works through the system', onclick: () => openPath(e.id) }, 'Path') : null,
           h('button', { type: 'button', class: 'more', 'aria-expanded': String(open), 'aria-label': `Settings for ${NAMES[e.id] || title(e)}`, onclick: () => { if (open) openLevers.delete(e.id); else openLevers.add(e.id); levers(); } }, open ? '−' : '+')),
         open ? h('div', { class: 'params' }, list, h('button', { type: 'button', onclick: () => go(e.id) }, 'Show on the canvas')) : null));
     }
@@ -1018,6 +1025,7 @@
 
   function inspector() {
     const box = $('inspector');
+    if (detail === 'paths' && !sel.size) return pathPanel(box);
     if (sel.size !== 1) {
       const many = sel.size > 1;
       box.replaceChildren(h('h2', {}, many ? `${sel.size} items selected` : 'Nothing selected'), h('p', {}, many ? 'Drag any of them to move them together.' : 'Select a box, pipe or circle to see its equation, change it, and follow what drives it.'),
@@ -1035,6 +1043,7 @@
     const main = e.type === 'flow' && src && src.conveyor !== undefined && !e.leak;
     const kind = { stock: e.conveyor !== undefined ? 'Conveyor stock' : 'Stock', flow: 'Flow', aux: isSwitch(e) ? 'Policy switch' : isConst(e) ? 'Constant' : e.gf ? 'Graph function' : 'Converter' }[e.type];
     out.push(h('h2', {}, title(e)), h('p', { class: 'kind' }, kind + (e.hidden ? ', calculated in the background' : ghost ? ', shown here as a ghost' : '')));
+    if (detail === 'paths') out.unshift(h('button', { type: 'button', style: 'margin-bottom:12px', onclick: () => { select([]); if (fromDiagram) { onModel = fromDiagram = false; showTrace(); } } }, '← Back to the policy path'));
     out.push(field('Value at the time shown', h('div', { class: 'now' }, valueNow(e)), 'div'));
     check.errors.filter((x) => x.id === e.id).forEach((x) => out.push(h('p', { class: 'err' }, x.message)));
     out.push(field('Name', h('input', { type: 'text', value: e.name, onchange: (ev) => rename(e, ev.target.value) })));
@@ -1111,6 +1120,290 @@
       h('button', { type: 'button', style: 'margin-bottom:12px', onclick: () => { remember(); delete e.gf; draw(e.id); inspector(); changed(); } }, 'Remove the graph')];
   }
 
+  /* ---------- policy paths ---------- */
+
+  /* How a policy reaches suicide attempts and deaths. The route comes from the
+     equations and pipes of the model on screen; the changes come from running
+     that model with the policy off and on. */
+  const ATTEMPTS = 'Suicide_Attempts', DEATHS = 'Suicides_Deaths_pw';
+  let policy = null, onModel = false, fromDiagram = false, trace = null, ranking = null, traceJob = 0;
+  const traces = new Map();
+  const canTrace = () => byId.has(ATTEMPTS) && byId.has(DEATHS) && M.elements.some(isSwitch);
+  const onDiagram = () => detail === 'paths' && !onModel;
+  const policyName = (id) => NAMES[id] || title(byId.get(id));
+  function stepName(e) {
+    if (isSwitch(e)) return policyName(e.id);
+    if (e.type !== 'flow' || !/^Flow_\d+$/.test(e.name) || e.label && !/^Flow \d+$/.test(e.label)) return title(e);
+    const end = (id) => id && title(byId.get(id)).split('/')[0].trim(), a = end(srcOf.get(e.id)), b = end(dstOf.get(e.id));
+    return a && b ? `${a} to ${b}` : b ? `Added to ${b}` : a ? `Leaving ${a}` : title(e);
+  }
+
+  /* id -> ids it acts on directly. */
+  function influence() {
+    const next = new Map(M.elements.map((e) => [e.id, new Set()]));
+    for (const e of M.elements) for (const d of check.deps[e.id] || []) if (e.type !== 'stock') next.get(d).add(e.id);
+    for (const e of M.elements) {
+      if (e.type !== 'stock') continue;
+      const main = e.conveyor !== undefined && e.outflows.find((f) => !byId.get(f).leak);
+      e.inflows.forEach((f) => next.get(f).add(e.id));
+      for (const f of e.outflows) {
+        next.get(e.id).add(f);
+        if (e.conveyor === undefined) next.get(f).add(e.id); // draining a stock lowers it
+        else if (main && f !== main) next.get(f).add(main); // what leaks out cannot reach the end
+      }
+    }
+    return next;
+  }
+  /* Stocks that people move through, as opposed to staff, beds or training. */
+  function peopleStocks() {
+    const seen = new Set([ATTEMPTS]), todo = [ATTEMPTS];
+    while (todo.length) {
+      const st = byId.get(todo.pop());
+      for (const f of [...st.inflows, ...st.outflows]) for (const o of [srcOf.get(f), dstOf.get(f)]) if (o && !seen.has(o)) { seen.add(o); todo.push(o); }
+    }
+    return seen;
+  }
+
+  function findRoutes(id, moved) {
+    const next = influence(), people = peopleStocks();
+    const moving = (f) => byId.get(f).type === 'flow' && (people.has(srcOf.get(f)) || people.has(dstOf.get(f)));
+    const edges = new Map(), entries = new Set();
+    const add = (list) => { for (let i = 1; i < list.length; i++) edges.set(list[i - 1] + '>' + list[i], [list[i - 1], list[i]]); };
+    // From the switch, through its own mechanism, to the first flows of people.
+    let budget = 4000;
+    const walk = (at, list) => {
+      if (budget-- < 0) return;
+      for (const n of next.get(at)) {
+        if (list.includes(n) || !moved(n)) continue;
+        if (moving(n)) { add([...list, n]); entries.add(n); } else if (!people.has(n)) walk(n, [...list, n]);
+      }
+    };
+    walk(id, [id]);
+    if (!entries.size) { // it reaches no flow of people: show how far it gets
+      const seen = new Set([id]), queue = [id];
+      while (queue.length) { const at = queue.shift(); for (const n of next.get(at)) if (moved(n)) { add([at, n]); if (!seen.has(n)) { seen.add(n); queue.push(n); } } }
+    }
+    // From each of those flows, the shortest route on to each source of attempts.
+    const sources = byId.get(ATTEMPTS).inflows, end = [ATTEMPTS, DEATHS];
+    const shortest = (from, to) => {
+      const back = new Map([[from, null]]), queue = [from];
+      while (queue.length) {
+        const at = queue.shift();
+        if (at === to) { const out = []; for (let k = at; k; k = back.get(k)) out.unshift(k); return out; }
+        for (const n of next.get(at)) if (!back.has(n) && moved(n) && !end.includes(n) && (n === to || !sources.includes(n))) { back.set(n, at); queue.push(n); }
+      }
+      return null;
+    };
+    for (const e of entries) {
+      if (e === DEATHS) continue;
+      if (sources.includes(e)) add([e, ...end]);
+      else if (next.get(e).has(DEATHS)) add([e, DEATHS]);
+      else for (const t of sources) {
+        if (t === 'spontaneous_suicide_attempts') continue; // follows the size of the whole population only
+        const r = shortest(e, t); if (r) add([...r, ...end]);
+      }
+    }
+    return { edges: [...edges.values()], entries: [...entries] };
+  }
+
+  function withSwitch(id, on) { const m = clone(M); m.elements.find((e) => e.id === id).eqn = on ? '1' : '0'; return m; }
+  function average(res, id) { // over the study window, or the whole run
+    const v = seriesOf(res, id), w = tenYear(res) ? [2018, 2028].map((y) => (y - M.sim.epoch) * M.sim.unitsPerYear) : [-Infinity, Infinity];
+    let sum = 0, n = 0; res.times.forEach((t, i) => { if (t >= w[0] && t <= w[1]) { sum += v[i]; n++; } });
+    return sum / n;
+  }
+  function openPath(id) { policy = id; if (sel.size) select([]); if (detail === 'paths') tracePolicy(); else setDetail('paths'); }
+  function tracePolicy() {
+    const list = M.elements.filter(isSwitch);
+    if (!list.some((e) => e.id === policy)) policy = list[0].id;
+    levers();
+    if (check.errors.length) { trace = null; showErrors(); showTrace(); return; }
+    if (traces.has(policy)) { trace = traces.get(policy); showTrace(); return; }
+    trace = null; showTrace();
+    const id = policy, mine = ++traceJob, got = {};
+    for (const on of [false, true]) simulate(withSwitch(id, on), (msg) => {
+      if (mine !== traceJob || detail !== 'paths') return;
+      if (msg.error) { status(msg.error.message, msg.error.id); return; }
+      got[on] = wrap(msg.result);
+      if (!got.true || !got.false) return;
+      const change = new Map(M.elements.map((e) => {
+        const a = average(got.false, e.id), b = average(got.true, e.id), scale = Math.max(Math.abs(a), Math.abs(b));
+        return [e.id, { from: a, to: b, rel: Math.abs(b - a) <= 1e-9 * Math.max(1, scale) ? 0 : Math.abs(a) < 1e-9 ? Infinity : (b - a) / Math.abs(a) }];
+      }));
+      const found = findRoutes(id, (n) => Math.abs(change.get(n).rel) > 1e-5);
+      trace = { id, change, ...found, nodes: new Set([id, ...found.edges.flat()]), totals: [tenYear(got.false), tenYear(got.true)] };
+      traces.set(id, trace); showTrace();
+    });
+  }
+  function deltaText(c) {
+    if (!c || Math.abs(c.rel) < 5e-4) return 'little change';
+    if (c.rel === Infinity) return '▲ from zero';
+    const p = Math.abs(c.rel) * 100;
+    return `${c.rel > 0 ? '▲' : '▼'} ${p >= 10 ? Math.round(p) : p.toFixed(1)}%`;
+  }
+  const deltaClass = (c) => (!c || Math.abs(c.rel) < 5e-4 ? 'flat' : c.rel > 0 ? 'up' : 'down');
+
+  function showDiagram() { $('canvas').classList.toggle('diagram', onDiagram()); $('canvas').parentElement.classList.toggle('diagramming', onDiagram()); $('canvas').classList.toggle('tracing', detail === 'paths' && onModel); }
+  function showTrace() {
+    showDiagram(); drawAll(); drawDiagram(); drawJumps(); inspector();
+    if (trace) framePath();
+  }
+
+  /* On the model: mark what the path uses, and tint whatever else moves. */
+  function onTrace(id, el) {
+    if (!trace || detail !== 'paths') return;
+    const l = linkById.get(id), e = l ? null : real(id);
+    if (l) { if (trace.edges.some(([a, b]) => b === l.to && a === real(l.from).id)) el.classList.add('onpath'); return; }
+    if (!e) return;
+    const ghost = ghostById.has(id), c = trace.change.get(e.id);
+    const used = trace.nodes.has(e.id) && (!ghost || M.links.some((k) => k.from === id && trace.edges.some(([a, b]) => a === e.id && b === k.to)));
+    if (!used) { if (c && Math.abs(c.rel) >= 0.01) el.classList.add('ripple', deltaClass(c)); return; }
+    el.classList.add('onpath', deltaClass(c));
+    if (e.id === trace.id) return;
+    const host = e.type === 'flow' && !ghost ? el.querySelector('.valve') : el, t = s('text', { class: 'delta', x: halfSize(e)[0] + 3, y: -15 });
+    t.textContent = deltaText(c); host.append(t);
+  }
+  /* Where the original drawing jumps to a ghost, or through something kept off
+     the canvas, a dashed line joins the two places. */
+  function drawJumps() {
+    const box = $('jumps'); box.replaceChildren(); if (!trace || !onModel || detail !== 'paths') return;
+    const line = (a, b) => box.append(s('path', { d: `M${a.x} ${a.y}Q${(a.x + b.x) / 2 + (b.y - a.y) * 0.08} ${(a.y + b.y) / 2 - (b.x - a.x) * 0.08} ${b.x} ${b.y}` }));
+    const done = new Set();
+    for (const [a, b] of trace.edges) {
+      const from = byId.get(a), to = byId.get(b), l = M.links.find((k) => k.to === b && real(k.from).id === a);
+      if (l && ghostById.has(l.from) && !from.hidden) line(from, ghostById.get(l.from));
+      if (!from.hidden && to.hidden && !done.has(a + b)) { // step over the hidden part
+        const seen = new Set([b]), queue = [b];
+        while (queue.length) {
+          const at = queue.shift();
+          for (const [x, y] of trace.edges) {
+            if (x !== at || seen.has(y)) continue; seen.add(y);
+            const g = M.links.find((k) => k.to === y && real(k.from).id === at);
+            if (g && ghostById.has(g.from)) line(from, ghostById.get(g.from)); else if (byId.get(y).hidden) queue.push(y); else line(from, byId.get(y));
+          }
+        }
+      }
+    }
+  }
+  function framePath() {
+    if (!onModel) { const b = $('diagram').box; if (b) frameOn(b, 1.25); return; }
+    const at = [...M.elements, ...M.ghosts].filter((e) => !e.hidden && trace.nodes.has(real(e.id).id) && dom.get(e.id).classList.contains('onpath'));
+    const xs = at.map((e) => e.x), ys = at.map((e) => e.y), x = Math.min(...xs) - 90, y = Math.min(...ys) - 90;
+    frameOn({ x, y, w: Math.max(...xs) - x + 110, h: Math.max(...ys) - y + 110 }, 1.3);
+  }
+
+  /* The diagram: one row per step, from the policy down to deaths. */
+  const BOX = { w: 226, h: 40, gapX: 18, gapY: 20 };
+  function layers(nodes, edges) {
+    const out = new Map(nodes.map((n) => [n, []])); edges.forEach(([a, b]) => out.get(a).push(b));
+    // Leave out edges that close a loop, then place each node below everything that leads to it.
+    const state = new Map(), order = [], keep = [];
+    const visit = (n) => { state.set(n, 1); for (const m of out.get(n)) { if (state.get(m) === 1) continue; keep.push([n, m]); if (!state.has(m)) visit(m); } state.set(n, 2); order.unshift(n); };
+    nodes.forEach((n) => { if (!state.has(n)) visit(n); });
+    const depth = new Map(nodes.map((n) => [n, 0]));
+    order.forEach((n) => keep.forEach(([a, b]) => { if (a === n) depth.set(b, Math.max(depth.get(b), depth.get(a) + 1)); }));
+    return depth;
+  }
+  function drawDiagram() {
+    const box = $('diagram'); box.replaceChildren(); box.box = null; if (!trace) return;
+    const nodes = [...trace.nodes], depth = layers(nodes, trace.edges), rows = [];
+    const cells = new Map(); // node, or a bend point where an edge crosses a row
+    const cell = (key, row, w) => { const c = { key, row, w, up: [], down: [] }; cells.set(key, c); (rows[row] = rows[row] || []).push(c); return c; };
+    nodes.forEach((n) => cell(n, depth.get(n), BOX.w));
+    const lines = trace.edges.map(([a, b]) => {
+      const r0 = depth.get(a), r1x = depth.get(b), chain = [cells.get(a)];
+      for (let r = r0 + 1; r < r1x; r++) chain.push(cell(`${a}>${b}@${r}`, r, 12));
+      chain.push(cells.get(b));
+      for (let i = 1; i < chain.length; i++) if (chain[i].row > chain[i - 1].row) { chain[i].up.push(chain[i - 1]); chain[i - 1].down.push(chain[i]); }
+      return chain;
+    });
+    const spread = (row) => { let x = 0; row.forEach((c) => { c.x = x + c.w / 2; x += c.w + BOX.gapX; }); const mid = (x - BOX.gapX) / 2; row.forEach((c) => { c.x -= mid; }); };
+    rows.forEach(spread);
+    const mean = (list, own) => (list.length ? list.reduce((sum, c) => sum + c.x, 0) / list.length : own);
+    for (let pass = 0; pass < 12; pass++) {
+      const down = pass % 2 === 0;
+      (down ? rows : rows.slice().reverse()).forEach((row) => { row.forEach((c) => { c.want = mean(down ? c.up : c.down, c.x); }); row.sort((a, b) => a.want - b.want); spread(row); });
+    }
+    for (let pass = 0; pass < 30; pass++) { // pull towards neighbours, keeping order and gaps
+      for (const row of rows) {
+        row.forEach((c) => { c.x += 0.5 * (mean([...c.up, ...c.down], c.x) - c.x); });
+        for (let k = 0; k < 4; k++) for (let i = 1; i < row.length; i++) { const a = row[i - 1], b = row[i], short = (a.w + b.w) / 2 + BOX.gapX - (b.x - a.x); if (short > 0) { a.x -= short / 2; b.x += short / 2; } }
+      }
+    }
+    for (const row of rows) for (let i = 1; i < row.length; i++) row[i].x = Math.max(row[i].x, row[i - 1].x + (row[i - 1].w + row[i].w) / 2 + BOX.gapX);
+    const y = (c) => c.row * (BOX.h + BOX.gapY);
+    for (const chain of lines) {
+      const last = chain[chain.length - 1], first = chain[0];
+      let d;
+      if (last.row <= first.row) { const side = Math.max(first.x, last.x) + BOX.w / 2 + 24; d = `M${r1(first.x + BOX.w / 2)} ${y(first)}C${r1(side)} ${y(first)} ${r1(side)} ${y(last)} ${r1(last.x + BOX.w / 2 + 2)} ${y(last)}`; }
+      else {
+        d = `M${r1(first.x)} ${y(first) + BOX.h / 2}`;
+        for (let i = 1; i < chain.length; i++) {
+          const a = chain[i - 1], b = chain[i], y0 = y(a) + (i === 1 ? BOX.h / 2 : 0), y1 = y(b) - (i === chain.length - 1 ? BOX.h / 2 + 2 : 0), m = (y0 + y1) / 2;
+          d += `C${r1(a.x)} ${m} ${r1(b.x)} ${m} ${r1(b.x)} ${y1}`;
+        }
+      }
+      box.append(s('path', { class: 'route', d }));
+    }
+    let x0 = Infinity, x1 = -Infinity;
+    for (const n of nodes) {
+      const c = cells.get(n), e = byId.get(n), ch = trace.change.get(n), start = n === trace.id, kind = start ? 'policy' : n === ATTEMPTS || n === DEATHS ? 'outcome' : e.type;
+      x0 = Math.min(x0, c.x - BOX.w / 2); x1 = Math.max(x1, c.x + BOX.w / 2);
+      const g = s('g', { class: `step is-${kind} ${deltaClass(ch)}`, transform: `translate(${r1(c.x)} ${y(c)})`, 'data-step': n });
+      const tip = s('title'); tip.textContent = `${stepName(e)}. Click to see it on the model`;
+      g.append(tip, s('rect', { x: -BOX.w / 2, y: -BOX.h / 2, width: BOX.w, height: BOX.h, rx: e.type === 'stock' ? 2 : e.type === 'flow' ? 9 : 20 }));
+      let words = fold(n === ATTEMPTS ? 'Suicide attempts' : n === DEATHS ? 'Suicide deaths' : stepName(e), 23);
+      if (words.length > 2) words = [words[0], words[1].slice(0, 22) + '…'];
+      words.forEach((w, i) => { const t = s('text', { x: 13 - BOX.w / 2, y: r1(4.5 - (words.length - 1) * 7.5 + i * 15) }); t.textContent = w; g.append(t); });
+      const t = s('text', { class: 'delta', x: BOX.w / 2 - 12, y: 4.5 }); t.textContent = start ? 'On' : deltaText(ch).replace('from zero', 'new'); g.append(t);
+      box.append(g);
+    }
+    box.box = { x: x0 - 40, y: -BOX.h / 2 - 24, w: x1 - x0 + 80, h: (rows.length - 1) * (BOX.h + BOX.gapY) + BOX.h + 48 };
+  }
+
+  function pathPanel(box) {
+    const list = M.elements.filter(isSwitch), at = list.findIndex((e) => e.id === policy), move = (d) => openPath(list[(at + d + list.length) % list.length].id);
+    const pick = h('select', { 'aria-label': 'Policy', onchange: (ev) => openPath(ev.target.value) }, list.map((e) => h('option', { value: e.id, selected: e.id === policy }, policyName(e.id))));
+    const out = [h('h2', {}, 'Policy path'), pick,
+      h('div', { class: 'pair', style: 'margin:8px 0 12px' }, h('button', { type: 'button', onclick: () => move(-1) }, 'Previous'), h('button', { type: 'button', onclick: () => move(1) }, 'Next')),
+      h('div', { class: 'seg', role: 'group', 'aria-label': 'Path shown as', style: 'margin-bottom:14px' },
+        h('button', { type: 'button', 'aria-pressed': String(!onModel), onclick: () => { onModel = false; showTrace(); } }, 'Diagram'),
+        h('button', { type: 'button', 'aria-pressed': String(onModel), onclick: () => { onModel = true; fromDiagram = false; showTrace(); } }, 'On the model'))];
+    if (!trace) out.push(h('p', {}, check.errors.length ? 'Fix the equation marked in red to see the path.' : 'Running the model with this policy off and on…'));
+    else {
+      const [a, b] = trace.totals, row = (id) => h('button', { type: 'button', class: 'effect', onclick: () => go(id) }, h('span', {}, stepName(byId.get(id))), h('b', { class: deltaClass(trace.change.get(id)) }, deltaText(trace.change.get(id))));
+      if (a && b) out.push(h('div', { class: 'totals' }, ['attempts', 'deaths'].map((k) => { const d = Math.round(b[k]) - Math.round(a[k]); return h('div', {}, h('span', {}, `Suicide ${k}, 2018–2028`), h('b', {}, d ? `${d > 0 ? '+' : '−'}${Math.abs(d).toLocaleString('en-AU')}` : 'No change')); })));
+      if (trace.entries.length) out.push(h('h3', {}, 'Where it acts first'), trace.entries.map(row));
+      else out.push(h('p', {}, 'With these settings the policy does not change any flow of people, so attempts and deaths stay the same.'));
+      const people = peopleStocks(), top = M.elements.filter((e) => people.has(e.id) && e.id !== ATTEMPTS && e.conveyor === undefined && e.id !== 'Suicide_deaths' && Math.abs(trace.change.get(e.id).rel) >= 5e-4).sort((x, y) => Math.abs(trace.change.get(y.id).to - trace.change.get(y.id).from) - Math.abs(trace.change.get(x.id).to - trace.change.get(x.id).from)).slice(0, 5);
+      if (top.length) out.push(h('h3', {}, 'Groups whose size changes most'), top.map((e) => row(e.id)));
+      out.push(h('p', { style: 'margin-top:14px' }, `${onModel ? 'Bright elements are on the path. Faint colour marks other elements that change by 1% or more. ' : ''}Percentages compare the average over ${a ? '2018–2028' : 'the run'} with the policy on and off, keeping your other settings. The path shows the shortest routes to attempts and deaths; smaller side effects also travel through the rest of the model.`));
+    }
+    out.push(h('h3', {}, 'All policies'));
+    if (ranking && ranking.key === rankKey()) {
+      out.push(h('table', { class: 'rank' }, h('thead', {}, h('tr', {}, h('th', {}, 'One at a time'), h('th', {}, 'Attempts'), h('th', {}, 'Deaths'))), h('tbody', {}, ranking.rows.map((r) => h('tr', {}, h('td', {}, h('button', { type: 'button', onclick: () => openPath(r.id) }, policyName(r.id))), ...['attempts', 'deaths'].map((k) => h('td', {}, `${r[k] > 0.05 ? '+' : r[k] < -0.05 ? '−' : ''}${Math.abs(r[k]).toFixed(1)}%`)))))));
+    } else out.push(h('button', { type: 'button', disabled: !!(ranking && ranking.busy) || !!check.errors.length || !tenYear(now), onclick: rankAll }, ranking && ranking.busy ? 'Comparing…' : 'Compare all policies'));
+    box.dataset.for = ''; const pane = box.parentElement, top = pane.scrollTop; box.replaceChildren(...out.flat()); pane.scrollTop = top;
+  }
+  const rankKey = () => JSON.stringify(M.elements.map((e) => [e.eqn, e.gf, e.conveyor, e.leak, e.inflows, e.outflows]));
+  /* Each policy alone against no policy, on the model as it is now. */
+  function rankAll() {
+    const key = rankKey(), list = M.elements.filter(isSwitch), none = clone(M), rows = []; ranking = { busy: true };
+    none.elements.forEach((e) => { if (isSwitch(e)) e.eqn = '0'; });
+    const show = () => { if (detail === 'paths' && !sel.size) inspector(); };
+    show();
+    const step = (i, zero) => {
+      const m = clone(none); if (i >= 0) m.elements.find((e) => e.id === list[i].id).eqn = '1';
+      simulate(m, (msg) => {
+        const t = msg.result && tenYear(wrap(msg.result));
+        if (!t || rankKey() !== key) { ranking = null; show(); return; }
+        if (i >= 0) rows.push({ id: list[i].id, attempts: (t.attempts / zero.attempts - 1) * 100, deaths: (t.deaths / zero.deaths - 1) * 100 });
+        if (i + 1 < list.length) step(i + 1, zero || t); else { ranking = { key, rows: rows.sort((x, y) => x.deaths - y.deaths) }; show(); }
+      });
+    };
+    step(-1, null);
+  }
+
   /* ---------- toolbar ---------- */
 
   function download(name, text, type) {
@@ -1132,7 +1425,7 @@
   $('auto').onchange = (ev) => { if (ev.target.checked) run(); };
   $('time').oninput = (ev) => { if (playing) play(); week = +ev.target.value; showTime(); };
   $('zoomIn').onclick = () => zoom(1.25); $('zoomOut').onclick = () => zoom(0.8); $('fit').onclick = () => frameOn(bounds());
-  document.querySelectorAll('[data-detail]').forEach((b) => { b.onclick = () => { setDetail(b.dataset.detail); home(); }; });
+  document.querySelectorAll('[data-detail]').forEach((b) => { b.onclick = () => { const was = detail; setDetail(b.dataset.detail); if (detail !== 'paths' && was !== 'paths') home(); }; });
   $('find').onchange = (ev) => {
     const q = ev.target.value.trim().toLowerCase(); if (!q) return;
     const e = M.elements.find((o) => title(o).toLowerCase() === q || o.name.toLowerCase() === q) || M.elements.find((o) => title(o).toLowerCase().includes(q) || o.name.toLowerCase().includes(q));
@@ -1161,7 +1454,7 @@
   /* ---------- start ---------- */
 
   let kept = null;
-  try { const text = localStorage.getItem(STORE), old = !text && localStorage.getItem(OLD_STORE);
+  try { const text = localStorage.getItem(STORE), old = !text && OLD_STORES.map((k) => localStorage.getItem(k)).find(Boolean);
     if (text) kept = readModel(JSON.parse(text)); else if (old) kept = dropScratch(readModel(JSON.parse(old))); } catch (err) { kept = null; }
   setTool('select'); historyButtons();
   simulate(window.ANDREW_MODEL, (msg) => { if (msg.result) { original = wrap(msg.result); if (!base) base = original; showResults(); } });

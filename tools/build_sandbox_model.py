@@ -19,10 +19,11 @@ OUT = Path(__file__).resolve().parents[1] / "assets" / "js" / "model-data.js"
 DT_LITERAL = "0.038461538461538464"  # 1/26, written into the PySD copy in place of DT
 
 
-# The scratch area at the far right of the STELLA canvas is not shown.
-SCRATCH_X = 4400
-# Scratch elements that nothing outside the scratch area uses. The rest of the
-# area still feeds the model, so it is kept with "hidden": true.
+# The right of the STELLA canvas holds scratch work and yearly summaries. It is
+# not shown.
+SCRATCH_X = 3000
+# Elements there that nothing else uses. The rest feeds the model or the charts,
+# so it is kept with "hidden": true.
 UNUSED = {"annual_attempts", "weekly_attempts", "annual_suicides", "Suicide_rate_per_100K",
           "becoming_distressed", "No_Follow_up", "Pop_Proj", "Proj_time"}
 
@@ -144,7 +145,7 @@ def build(folder):
 
     removed = {"elements": sorted(UNUSED),
                "ghosts": [g["id"] for g in ghosts if g["x"] > SCRATCH_X],
-               "frames": [f["id"] for f in frames if f["x"] > SCRATCH_X]}
+               "frames": [f["id"] for f in frames if f["x"] > SCRATCH_X], "beyond": SCRATCH_X}
     elements = [e for e in elements if e["id"] not in UNUSED]
     for e in elements:
         words = set(re.findall(r"\w+", e["eqn"] + " " + e.get("conveyor", "")))

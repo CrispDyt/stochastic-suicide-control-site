@@ -192,3 +192,51 @@ body.sandbox {
   #hint { max-width: calc(100% - 145px); }
 }
 @media (prefers-reduced-motion: reduce) { .switch, .switch::after { transition: none; } }
+
+/* policy paths */
+body.sandbox { --up: #ff9f6b; --down: #6ab7ff; }
+#canvas #diagram, #canvas #jumps { display: none; }
+#canvas.diagram #diagram, #canvas.tracing #jumps { display: inline; }
+#canvas.diagram #frames, #canvas.diagram #links, #canvas.diagram #pipes, #canvas.diagram #nodes, #canvas.diagram #overlay { display: none; }
+.paths .palette, .paths #hint, .diagramming #mini { display: none; }
+#arrowPath path { fill: #aab5da; }
+.route { fill: none; stroke: #aab5da; stroke-width: 1.6; marker-end: url(#arrowPath); }
+.step { cursor: pointer; }
+.step rect { fill: #1a2345; stroke: #aab5da; stroke-width: 1.4; }
+.step.is-stock rect { fill: #24356d; stroke: var(--stock); }
+.step.is-flow rect { stroke: var(--flow); }
+.step.is-policy rect { fill: #1d5640; stroke: var(--on); stroke-width: 2; }
+.step.is-outcome rect { fill: #3d2a45; stroke: #e6b3f5; stroke-width: 2; }
+.step:hover rect { stroke-width: 2.8; }
+#canvas .step text { font-size: 13px; stroke: none; text-anchor: start; }
+#canvas .step text.delta { font-size: 13px; font-weight: 700; text-anchor: end; }
+.paths .sb-dock > :not(.note) { display: none; }
+#canvas .up text.delta, b.up { fill: var(--up); color: var(--up); }
+#canvas .down text.delta, b.down { fill: var(--down); color: var(--down); }
+#canvas .step.is-policy text.delta { fill: #fff; }
+b.flat { color: var(--muted); font-weight: 400; }
+.tracing .frame { opacity: 0.45; }
+.tracing .link, .tracing .pipe, .tracing #nodes .node { opacity: 0.13; }
+#canvas.tracing .ripple { opacity: 0.6; }
+.tracing .ripple.up .box, .tracing .ripple.up .dot, .tracing .ripple.up .outer { stroke: var(--up); }
+.tracing .ripple.down .box, .tracing .ripple.down .dot, .tracing .ripple.down .outer { stroke: var(--down); }
+.tracing .ripple text { display: none; }
+#canvas.tracing .onpath { opacity: 1; }
+.tracing .link.onpath, .tracing.far .link.onpath { display: inline; }
+.tracing .link.onpath .line { stroke: #ffd28a; stroke-width: 2.4; marker-end: url(#arrowOn); }
+.tracing .node.onpath .box, .tracing .node.onpath .dot, .tracing .pipe.onpath .dot { stroke-width: 3; }
+#canvas.tracing .onpath text { display: inline; }
+#canvas.tracing .onpath text:not(.val) { transform: scale(var(--label, 1)); }
+#canvas.tracing text.delta { text-anchor: start; font-weight: 700; }
+#jumps path { fill: none; stroke: #ffd28a; stroke-width: 2; stroke-dasharray: 7 6; opacity: 0.6; vector-effect: non-scaling-stroke; }
+.effect { display: flex; justify-content: space-between; gap: 10px; width: 100%; text-align: left; white-space: normal !important; margin-bottom: 4px; font-size: 0.86rem !important; line-height: 1.35; }
+.effect b { white-space: nowrap; }
+.totals { display: grid; gap: 6px; }
+.totals span { display: block; color: var(--muted); font-size: 0.86rem; }
+.totals b { font-size: 1.25rem; font-variant-numeric: tabular-nums; }
+.rank { width: 100%; border-collapse: collapse; font-size: 0.84rem; font-variant-numeric: tabular-nums; }
+.rank th { color: var(--muted); font-weight: 400; text-align: right; padding: 3px 0 5px 8px; }
+.rank th:first-child { text-align: left; padding-left: 0; }
+.rank td { border-top: 1px solid var(--border); text-align: right; padding: 4px 0 4px 8px; }
+.rank td:first-child { text-align: left; padding-left: 0; }
+.rank button { border: 0; background: none; padding: 2px 0; white-space: normal; text-align: left; }
