@@ -3,7 +3,13 @@
 (function () {
   'use strict';
   const E = window.SDEngine;
-  const STORE = 'suicide-control-sandbox-v3', OLD_STORES = ['suicide-control-sandbox-v2', 'suicide-control-sandbox-v1'];
+  /* Two versions of the model share one canvas. Each keeps its own saved copy,
+     undo history and unchanged run to compare with. */
+  const VERSIONS = {
+    2026: { years: '2026–2036', word: 'calibrated', store: 'suicide-control-sandbox-2026-v1', undo: [], redo: [], original: null },
+    2018: { years: '2018–2028', word: 'original', store: 'suicide-control-sandbox-v3', undo: [], redo: [], original: null },
+  };
+  const CHOICE = 'suicide-control-sandbox-version', OLD_STORES = ['suicide-control-sandbox-v2', 'suicide-control-sandbox-v1'];
   const $ = (id) => document.getElementById(id);
   const SVGNS = 'http://www.w3.org/2000/svg';
 
@@ -33,9 +39,9 @@
   const sel = new Set();
   const view = { x: 0, y: 0, k: 1 };
   let tool = 'select', detail = 'full';
-  let undo = [], redo = [];
+  let version = 2026, undo = VERSIONS[version].undo, redo = VERSIONS[version].redo;
   let check = { errors: [], deps: {} };
-  let now = null, base = null, original = null, week = Infinity; // Infinity: the last week
+  let now = null, base = null, week = Infinity; // Infinity: the last week
   const DEFAULT_CHARTS = ['annualised_attempt_rate', 'annualised_deaths', '@selected'];
   let charts = DEFAULT_CHARTS.slice();
 
@@ -72,6 +78,21 @@
     return `${stem}_${i}`;
   }
 
+  /* The model as published. The 2026 version is the 2018 one with its own
+     numbers, and with the people and works already under way in July 2026. */
+  function published(v) {
+    const m = clone(window.ANDREW_MODEL), c = window.CALIBRATION_2026;
+    if (+v !== 2026) return m;
+    m.name = c.name; Object.assign(m.sim, c.sim);
+    for (const e of m.elements) {
+      if (c.eqn[e.id] !== undefined) e.eqn = c.eqn[e.id];
+      for (const [k, from] of [['fill', c.fill], ['set', c.set], ['range', c.ranges]]) if (from[e.id]) e[k] = clone(from[e.id]);
+    }
+    return m;
+  }
+  const span = () => M.sim.window || [2018, 2028];
+  const spanText = () => span().map(Math.floor).join('–');
+
   /* Fill in what the generated file leaves out: connector ids and curvature,
      and each valve's position along its pipe. */
   function prepare(model) {
@@ -99,6 +120,7 @@
     const id = (v) => { v = str(v); if (ids.has(v)) bad(`"${v}" appears twice in the file`); ids.add(v); return v; };
     const sim = { start: n(raw.sim.start), stop: n(raw.sim.stop), stepsPerUnit: Math.round(n(raw.sim.stepsPerUnit)), unit: str(raw.sim.unit || 'week') };
     if (raw.sim.epoch !== undefined) { sim.epoch = n(raw.sim.epoch); sim.unitsPerYear = n(raw.sim.unitsPerYear); }
+    if (raw.sim.window) sim.window = list(raw.sim.window).slice(0, 2).map(n);
     if (sim.stop <= sim.start || sim.stepsPerUnit < 1 || (sim.stop - sim.start) * sim.stepsPerUnit > 5e5) bad('The simulation length in the file is not usable');
     const elements = list(raw.elements).map((e) => {
       if (!['stock', 'flow', 'aux'].includes(e.type)) bad('The file has an unknown kind of element');
@@ -109,7 +131,8 @@
       if (['top', 'bottom', 'left', 'right'].includes(e.side)) o.side = e.side;
       if (e.gf) o.gf = { x0: n(e.gf.x0), x1: n(e.gf.x1), y0: n(e.gf.y0), y1: n(e.gf.y1), y: list(e.gf.y).map(n) };
       if (o.gf && (o.gf.y.length < 2 || o.gf.x1 <= o.gf.x0)) bad(`The graph of ${o.name} is not usable`);
-      if (e.type === 'stock') { o.inflows = list(e.inflows).map(str); o.outflows = list(e.outflows).map(str); if (e.conveyor !== undefined) o.conveyor = str(e.conveyor); }
+      if (e.type === 'stock') { o.inflows = list(e.inflows).map(str); o.outflows = list(e.outflows).map(str); if (e.conveyor !== undefined) o.conveyor = str(e.conveyor); if (e.fill) o.fill = [0, 1].map((i) => list(e.fill[i]).map(n)); if (e.set) o.set = list(e.set).map((p) => [n(p[0]), n(p[1])]); }
+      if (e.range) o.range = [n(e.range[0]), n(e.range[1])];
       if (e.type === 'flow') {
         o.pts = list(e.pts).map((p) => [n(p[0]), n(p[1])]); if (o.pts.length < 2) bad(`The pipe of ${o.name} is not usable`);
         if (e.leak) o.leak = true; if (e.t !== undefined) o.t = clamp(n(e.t), 0, 1);
@@ -157,7 +180,7 @@
   function pushPast(text) {
     if (undo[undo.length - 1] === text) return;
     undo.push(text); if (undo.length > 60) undo.shift();
-    redo = []; historyButtons();
+    redo.length = 0; historyButtons();
   }
   function historyButtons() { $('undo').disabled = !undo.length; $('redo').disabled = !redo.length; }
   function travel(from, to) {
@@ -166,9 +189,11 @@
     M = JSON.parse(from.pop()); index(); refresh(); historyButtons();
   }
   let saveTimer;
+  const keep = (key, text) => { try { localStorage.setItem(key, text); } catch (err) { /* private window or full storage: editing still works */ } };
+  function saveNow() { clearTimeout(saveTimer); keep(VERSIONS[version].store, JSON.stringify(M)); }
   function saveSoon() {
     clearTimeout(saveTimer);
-    saveTimer = setTimeout(() => { try { localStorage.setItem(STORE, JSON.stringify(M)); } catch (err) { /* private window or full storage: editing still works */ } }, 400);
+    saveTimer = setTimeout(saveNow, 400);
   }
 
   /* Runs go to a worker. Opened straight from disk, browsers refuse workers,
@@ -176,7 +201,7 @@
   let worker = null, job = 0;
   const waiting = new Map();
   try {
-    worker = new Worker('assets/js/sd-engine.js');
+    worker = new Worker('assets/js/sd-engine.js?v=4');
     worker.onmessage = (ev) => { const cb = waiting.get(ev.data.job); waiting.delete(ev.data.job); if (cb) cb(ev.data); };
     worker.onerror = () => { worker = null; for (const [id, cb] of waiting) { waiting.delete(id); cb({ job: id, retry: true }); } };
   } catch (err) { worker = null; }
@@ -898,10 +923,11 @@
     $('time').max = now ? now.times.length - 1 : 0; $('time').disabled = $('play').disabled = $('pin').disabled = $('saveCsv').disabled = !now;
     showTime(); kpis(); drawCharts(); showTime();
   }
-  /* Ten-year totals over the window used in the published study (2018 to 2028). */
+  /* Ten-year totals: 2018 to 2028, as in the published study, or July 2026 to
+     June 2036 for the calibrated model. */
   function tenYear(res) {
     if (!res || !inYears()) return null;
-    const w = [2018, 2028].map((y) => (y - M.sim.epoch) * M.sim.unitsPerYear), last = res.times[res.times.length - 1];
+    const w = span().map((y) => (y - M.sim.epoch) * M.sim.unitsPerYear), last = res.times[res.times.length - 1];
     if (w[0] < res.times[0] || w[1] > last) return null;
     const diff = (arr) => E.at(res.times, arr, w[1]) - E.at(res.times, arr, w[0]);
     const flows = ['distressed_attempts', 'black_hole_attempts', 'spontaneous_suicide_attempts'].map((f) => res.at.get(f));
@@ -917,7 +943,7 @@
       return h('div', { class: 'kpi' }, h('span', {}, name), h('b', {}, Math.round(a[key]).toLocaleString('en-AU')),
         b ? h('span', {}, small ? 'Same as the comparison' : `${d > 0 ? '+' : '−'}${Math.round(Math.abs(d)).toLocaleString('en-AU')} (${d > 0 ? '+' : '−'}${Math.abs(d / b[key] * 100).toFixed(1)}%)`) : null);
     };
-    $('kpis').replaceChildren(one('Suicide attempts, 2018–2028', 'attempts'), one('Suicide deaths, 2018–2028', 'deaths'));
+    $('kpis').replaceChildren(one(`Suicide attempts, ${spanText()}`, 'attempts'), one(`Suicide deaths, ${spanText()}`, 'deaths'));
   }
 
   function drawCharts() {
@@ -978,7 +1004,9 @@
     Suicide_helpline_and_call_back_service_on_off: 'Suicide helpline and call-back', Mental_Health_Hospital_to_Home_service_on_off: 'Hospital to Home service',
     Drain_Black_Hole_On_Off: 'Re-engage people lost to services', Post_suicide_attempt_assertive_aftercare_Off_On: 'Assertive aftercare after an attempt',
   };
-  const ASSUMPTIONS = ['Incidence_vulnerable_pa', 'Distressed_pa', 'Attempts_pa_among_distressed_population', 'Lethality_of_Attempt', 'Mental_disorder_diagnosis_pa', 'nonsecondary_MHS_staff'];
+  const ASSUMPTIONS = ['Incidence_vulnerable_pa', 'Distressed_pa', 'Attempts_pa_among_distressed_population', 'Lethality_of_Attempt', 'Black_hole_mpr', 'Mental_disorder_diagnosis_pa', 'nonsecondary_MHS_staff', 'Assessment_capacity_pw', 'non_sec_service_req_per_patient', 'Non_sec_Service_Interval'];
+  const tidy = (v) => String(+(+v).toPrecision(6));
+  const rangeText = (e) => `${tidy(e.range[0])} to ${tidy(e.range[1])}`;
   // For switches that share a section, only the settings that belong to them.
   const OWN = {
     Non_Sec_Service_Capacity_Increases_Off_On: ['Week_to_Start_non_sec_Service_Capacity_Increases', 'Extra_Non_sec_practitioners_pa'],
@@ -987,13 +1015,13 @@
   const openLevers = new Set();
 
   function param(e) {
-    return h('label', { class: 'param' }, h('span', {}, title(e)), h('input', { type: 'number', step: 'any', value: String(+e.eqn), onchange: (ev) => setValue(e, ev.target.value) }));
+    return h('label', { class: 'param' }, h('span', {}, title(e), e.range ? h('small', {}, `Range ${rangeText(e)}`) : null), h('input', { type: 'number', step: 'any', value: tidy(e.eqn), onchange: (ev) => setValue(e, ev.target.value) }));
   }
   function levers() {
     const box = $('levers'), top = box.parentElement.scrollTop, switches = M.elements.filter(isSwitch), out = [];
     if (switches.length) {
       const on = switches.filter((e) => +e.eqn === 1).length;
-      out.push(h('h2', {}, 'Policies'), h('p', {}, `Switch a policy on to see its effect. ${on ? `${on} of ${switches.length} on.` : 'All are off in the original model.'}`));
+      out.push(h('h2', {}, 'Policies'), h('p', {}, `Switch a policy on to see its effect. ${on ? `${on} of ${switches.length} on.` : `All are off in the ${VERSIONS[version].word} model.`}${version === 2026 ? ' Each starts in July 2026 at the strength of the original model.' : ''}`));
     }
     for (const e of switches) {
       const frame = M.frames.find((f) => f.members.includes(e.id));
@@ -1053,10 +1081,11 @@
       const area1 = h('textarea', { rows: Math.min(8, 2 + Math.floor(e.eqn.length / 34)), spellcheck: false, onchange: (ev) => setEquation(e, 'eqn', ev.target.value.trim() || '0') }); area1.value = e.eqn;
       out.push(field({ stock: 'Starting value', flow: e.leak ? 'Leak: share leaving over the whole transit (0 to 1)' : `Equation (per ${M.sim.unit})`, aux: e.gf ? 'Input to the graph' : 'Equation' }[e.type], area1));
       if (isConst(e) && !isSwitch(e)) {
-        const v = +e.eqn, top = Math.max(1, Math.abs(v) * 2), lo = v < 0 ? -top : 0;
-        out.push(h('input', { type: 'range', min: String(lo), max: String(top), step: String(+(top / 200).toPrecision(2)), value: String(v), 'aria-label': `Value of ${title(e)}`, style: 'width:100%;margin-bottom:12px',
+        const v = +e.eqn, top = e.range ? Math.max(v, e.range[1]) : Math.max(1, Math.abs(v) * 2), lo = e.range ? Math.min(v, e.range[0]) : v < 0 ? -top : 0;
+        out.push(h('input', { type: 'range', min: String(lo), max: String(top), step: String(+((top - Math.max(0, lo)) / 200).toPrecision(2)), value: String(v), 'aria-label': `Value of ${title(e)}`, style: 'width:100%;margin-bottom:12px',
           oninput: (ev) => { area1.value = ev.target.value; }, onchange: (ev) => setValue(e, ev.target.value) }));
       }
+      if (e.range) out.push(h('p', {}, `Uncertainty range: ${rangeText(e)}.`));
       if (isSwitch(e)) out.push(h('label', { class: 'check', style: 'margin-bottom:12px' }, h('input', { type: 'checkbox', class: 'switch', role: 'switch', checked: +e.eqn === 1, onchange: () => setValue(e, 1 - +e.eqn) }), 'Policy is on'));
       const drawn = M.links.filter((l) => l.to === e.id).map((l) => real(l.from).id), deps = new Set([...(check.deps[e.id] || []), ...drawn]);
       if (deps.size) out.push(field('Depends on (click to insert)', h('div', { class: 'chips' }, [...deps].map((d) => chip(d, () => {
@@ -1072,6 +1101,8 @@
         refresh();
       } }, h('option', { value: 'reservoir', selected: !conveyor }, 'Reservoir: mixes and drains'), h('option', { value: 'conveyor', selected: conveyor }, 'Conveyor: fixed transit time'))));
       if (conveyor) out.push(field(`Transit time (${M.sim.unit}s)`, h('input', { type: 'text', value: e.conveyor, onchange: (ev) => setEquation(e, 'conveyor', ev.target.value.trim() || '1') })));
+      if (conveyor && e.fill) out.push(h('p', {}, 'Starts with what was already in transit in July 2026. If you change the starting value, that content is scaled to match. If you change the transit time, it is spread evenly.'));
+      if (e.set) out.push(h('p', {}, `Brought into line with the population projection each year: ${e.set.map(([t, v]) => `${Math.floor(toX(t))}: ${v.toLocaleString('en-AU')}`).join(', ')}.`));
       if (e.inflows.length) out.push(field('Flows in', h('div', { class: 'chips' }, e.inflows.map((f) => chip(f, () => go(f)))), 'div'));
       if (e.outflows.length) out.push(field(e.outflows.length > 1 ? 'Flows out, first served first' : 'Flows out', h('div', {}, e.outflows.map((f, i) => h('div', { class: 'order' }, chip(f, () => go(f)),
         i ? h('button', { type: 'button', 'aria-label': `Move ${title(byId.get(f))} up`, onclick: () => { remember(); e.outflows.splice(i - 1, 0, e.outflows.splice(i, 1)[0]); inspector(); changed(); } }, '↑') : null))), 'div'));
@@ -1208,7 +1239,7 @@
 
   function withSwitch(id, on) { const m = clone(M); m.elements.find((e) => e.id === id).eqn = on ? '1' : '0'; return m; }
   function average(res, id) { // over the study window, or the whole run
-    const v = seriesOf(res, id), w = tenYear(res) ? [2018, 2028].map((y) => (y - M.sim.epoch) * M.sim.unitsPerYear) : [-Infinity, Infinity];
+    const v = seriesOf(res, id), w = tenYear(res) ? span().map((y) => (y - M.sim.epoch) * M.sim.unitsPerYear) : [-Infinity, Infinity];
     let sum = 0, n = 0; res.times.forEach((t, i) => { if (t >= w[0] && t <= w[1]) { sum += v[i]; n++; } });
     return sum / n;
   }
@@ -1352,7 +1383,7 @@
       const g = s('g', { class: `step is-${kind} ${deltaClass(ch)}`, transform: `translate(${r1(c.x)} ${y(c)})`, 'data-step': n });
       const tip = s('title'); tip.textContent = `${stepName(e)}. Click to see it on the model`;
       g.append(tip, s('rect', { x: -BOX.w / 2, y: -BOX.h / 2, width: BOX.w, height: BOX.h, rx: e.type === 'stock' ? 2 : e.type === 'flow' ? 9 : 20 }));
-      let words = fold(n === ATTEMPTS ? 'Suicide attempts' : n === DEATHS ? 'Suicide deaths' : stepName(e), 23);
+      let words = fold(n === ATTEMPTS ? 'Suicide attempts' : n === DEATHS ? 'Suicide deaths' : stepName(e), 21);
       if (words.length > 2) words = [words[0], words[1].slice(0, 22) + '…'];
       words.forEach((w, i) => { const t = s('text', { x: 13 - BOX.w / 2, y: r1(4.5 - (words.length - 1) * 7.5 + i * 15) }); t.textContent = w; g.append(t); });
       const t = s('text', { class: 'delta', x: BOX.w / 2 - 12, y: 4.5 }); t.textContent = start ? 'On' : deltaText(ch).replace('from zero', 'new'); g.append(t);
@@ -1372,12 +1403,12 @@
     if (!trace) out.push(h('p', {}, check.errors.length ? 'Fix the equation marked in red to see the path.' : 'Running the model with this policy off and on…'));
     else {
       const [a, b] = trace.totals, row = (id) => h('button', { type: 'button', class: 'effect', onclick: () => go(id) }, h('span', {}, stepName(byId.get(id))), h('b', { class: deltaClass(trace.change.get(id)) }, deltaText(trace.change.get(id))));
-      if (a && b) out.push(h('div', { class: 'totals' }, ['attempts', 'deaths'].map((k) => { const d = Math.round(b[k]) - Math.round(a[k]); return h('div', {}, h('span', {}, `Suicide ${k}, 2018–2028`), h('b', {}, d ? `${d > 0 ? '+' : '−'}${Math.abs(d).toLocaleString('en-AU')}` : 'No change')); })));
+      if (a && b) out.push(h('div', { class: 'totals' }, ['attempts', 'deaths'].map((k) => { const d = Math.round(b[k]) - Math.round(a[k]); return h('div', {}, h('span', {}, `Suicide ${k}, ${spanText()}`), h('b', {}, d ? `${d > 0 ? '+' : '−'}${Math.abs(d).toLocaleString('en-AU')}` : 'No change')); })));
       if (trace.entries.length) out.push(h('h3', {}, 'Where it acts first'), trace.entries.map(row));
       else out.push(h('p', {}, 'With these settings the policy does not change any flow of people, so attempts and deaths stay the same.'));
       const people = peopleStocks(), top = M.elements.filter((e) => people.has(e.id) && e.id !== ATTEMPTS && e.conveyor === undefined && e.id !== 'Suicide_deaths' && Math.abs(trace.change.get(e.id).rel) >= 5e-4).sort((x, y) => Math.abs(trace.change.get(y.id).to - trace.change.get(y.id).from) - Math.abs(trace.change.get(x.id).to - trace.change.get(x.id).from)).slice(0, 5);
       if (top.length) out.push(h('h3', {}, 'Groups whose size changes most'), top.map((e) => row(e.id)));
-      out.push(h('p', { style: 'margin-top:14px' }, `${onModel ? 'Bright elements are on the path. Faint colour marks other elements that change by 1% or more. ' : ''}Percentages compare the average over ${a ? '2018–2028' : 'the run'} with the policy on and off, keeping your other settings. The path shows the shortest routes to attempts and deaths; smaller side effects also travel through the rest of the model.`));
+      out.push(h('p', { style: 'margin-top:14px' }, `${onModel ? 'Bright elements are on the path. Faint colour marks other elements that change by 1% or more. ' : ''}Percentages compare the average over ${a ? spanText() : 'the run'} with the policy on and off, keeping your other settings. The path shows the shortest routes to attempts and deaths; smaller side effects also travel through the rest of the model.`));
     }
     out.push(h('h3', {}, 'All policies'));
     if (ranking && ranking.key === rankKey()) {
@@ -1409,7 +1440,7 @@
   function download(name, text, type) {
     const a = h('a', { href: URL.createObjectURL(new Blob([text], { type })), download: name }); document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
   }
-  function load(model, keep) { if (keep) remember(); sel.clear(); prepare(model); charts = DEFAULT_CHARTS.map((c) => (c === '@selected' || byId.has(c) ? c : '@selected')); if (!byId.has(DEFAULT_CHARTS[0])) charts = ['@selected']; week = Infinity; now = null; refresh(); showResults(); home(); }
+  function load(model, past) { if (past) remember(); sel.clear(); prepare(model); charts = DEFAULT_CHARTS.map((c) => (c === '@selected' || byId.has(c) ? c : '@selected')); if (!byId.has(DEFAULT_CHARTS[0])) charts = ['@selected']; week = Infinity; now = null; refresh(); showResults(); home(); }
   /* Opening view: the care pathway at a readable size; everything for other models. */
   function home() {
     const core = M.elements.filter((e) => e.type === 'stock' && e.x < 1700 && e.y < 1750);
@@ -1419,20 +1450,20 @@
     frameOn({ x, y, w: Math.max(...xs) - x + 120, h: Math.max(...ys) - y + 60 });
     if (view.k < 0.66) { view.k = 0.66; view.x = 86 - x * view.k; view.y = 10 - y * view.k; look(); }
   }
-  const closeMenu = () => document.querySelector('.menu').removeAttribute('open');
+  const closeMenu = (but) => document.querySelectorAll('.menu').forEach((m) => { if (m !== but) m.removeAttribute('open'); });
   $('undo').onclick = () => travel(undo, redo); $('redo').onclick = () => travel(redo, undo);
   $('run').onclick = run; $('play').onclick = play;
   $('auto').onchange = (ev) => { if (ev.target.checked) run(); };
   $('time').oninput = (ev) => { if (playing) play(); week = +ev.target.value; showTime(); };
   $('zoomIn').onclick = () => zoom(1.25); $('zoomOut').onclick = () => zoom(0.8); $('fit').onclick = () => frameOn(bounds());
-  document.querySelectorAll('[data-detail]').forEach((b) => { b.onclick = () => { const was = detail; setDetail(b.dataset.detail); if (detail !== 'paths' && was !== 'paths') home(); }; });
+  document.querySelectorAll('button[data-detail]').forEach((b) => { b.onclick = () => { const was = detail; setDetail(b.dataset.detail); if (detail !== 'paths' && was !== 'paths') home(); }; });
   $('find').onchange = (ev) => {
     const q = ev.target.value.trim().toLowerCase(); if (!q) return;
     const e = M.elements.find((o) => title(o).toLowerCase() === q || o.name.toLowerCase() === q) || M.elements.find((o) => title(o).toLowerCase().includes(q) || o.name.toLowerCase().includes(q));
     if (e) { go(e.id); ev.target.value = ''; } else toast(`No element matches "${ev.target.value}"`);
   };
   $('pin').onclick = () => { base = now; $('baseName').textContent = 'Saved run'; $('unpin').hidden = false; showResults(); };
-  $('unpin').onclick = () => { base = original; $('baseName').textContent = 'Original model'; $('unpin').hidden = true; showResults(); };
+  $('unpin').onclick = () => { compareWithOriginal(); };
   $('saveFile').onclick = () => { closeMenu(); download('sandbox-model.json', JSON.stringify(M, null, 1), 'application/json'); };
   $('saveCsv').onclick = () => {
     closeMenu(); if (!now) return;
@@ -1447,17 +1478,48 @@
     try { if (file.size > 2e7) throw new Error('The file is too large'); load(readModel(JSON.parse(await file.text())), true); } catch (err) { toast(err instanceof SyntaxError ? 'This is not a sandbox model file' : err.message); }
   };
   $('blank').onclick = () => { closeMenu(); load({ name: 'New model', sim: { start: 0, stop: 520, stepsPerUnit: 26, unit: 'week' }, elements: [], ghosts: [], links: [], frames: [] }, true); toast('Blank model. Undo brings the last one back'); };
-  $('reset').onclick = () => { closeMenu(); load(clone(window.ANDREW_MODEL), true); toast('Original model restored. Undo brings your version back'); };
-  document.addEventListener('click', (ev) => { if (!ev.target.closest('.menu')) closeMenu(); });
+  $('reset').onclick = () => { closeMenu(); load(published(version), true); toast('Model restored. Undo brings your version back'); };
+  document.addEventListener('click', (ev) => { closeMenu(ev.target.closest('.menu')); });
   let sizeTimer; window.addEventListener('resize', () => { clearTimeout(sizeTimer); sizeTimer = setTimeout(() => { miniView(); drawCharts(); }, 150); });
+
+  /* ---------- versions of the model ---------- */
+
+  function compareWithOriginal() {
+    const v = VERSIONS[version];
+    base = v.original; $('baseName').textContent = `${v.word[0].toUpperCase()}${v.word.slice(1)} model`; $('unpin').hidden = true;
+    $('unpin').textContent = `Compare with the ${v.word}`;
+    if (now) showResults();
+  }
+  function savedCopy(v) {
+    try {
+      const text = localStorage.getItem(VERSIONS[v].store), old = v === 2018 && !text && OLD_STORES.map((k) => localStorage.getItem(k)).find(Boolean);
+      return text ? readModel(JSON.parse(text)) : old ? dropScratch(readModel(JSON.parse(old))) : null;
+    } catch (err) { return null; }
+  }
+  function openVersion(v) {
+    version = v; undo = VERSIONS[v].undo; redo = VERSIONS[v].redo;
+    ranking = null; $('versionName').textContent = VERSIONS[v].years;
+    document.querySelectorAll('[data-version]').forEach((b) => b.setAttribute('aria-pressed', +b.dataset.version === v));
+    const mine = savedCopy(v);
+    now = null; latest = 0; compareWithOriginal(); historyButtons();
+    if (!VERSIONS[v].original) simulate(published(v), (msg) => {
+      if (!msg.result) return;
+      VERSIONS[v].original = wrap(msg.result);
+      if (version === v && !base) compareWithOriginal();
+    });
+    load(mine || published(v), false);
+    return mine;
+  }
+  $('versions').querySelector('summary').onclick = () => { if (detail !== 'full') { const was = detail; setDetail('full'); if (was !== 'paths') home(); } };
+  document.querySelectorAll('[data-version]').forEach((b) => { b.onclick = () => {
+    closeMenu(); const v = +b.dataset.version; if (v === version) return;
+    saveNow(); keep(CHOICE, String(v)); openVersion(v);
+  }; });
 
   /* ---------- start ---------- */
 
-  let kept = null;
-  try { const text = localStorage.getItem(STORE), old = !text && OLD_STORES.map((k) => localStorage.getItem(k)).find(Boolean);
-    if (text) kept = readModel(JSON.parse(text)); else if (old) kept = dropScratch(readModel(JSON.parse(old))); } catch (err) { kept = null; }
-  setTool('select'); historyButtons();
-  simulate(window.ANDREW_MODEL, (msg) => { if (msg.result) { original = wrap(msg.result); if (!base) base = original; showResults(); } });
-  load(kept || clone(window.ANDREW_MODEL), false);
-  if (kept) toast('Your last version is back. Use Model file to restore the original');
+  let chosen = 2026;
+  try { if (localStorage.getItem(CHOICE) === '2018') chosen = 2018; } catch (err) { /* private window */ }
+  setTool('select');
+  if (openVersion(chosen)) toast('Your last version is back. Use Model file to restore the model');
 })();

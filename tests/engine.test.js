@@ -25,6 +25,39 @@ for (const [name, sc] of Object.entries(reference.scenarios)) {
   });
 }
 
+/* The 2026 calibration: the page builds it from the 2018 model plus model-2026.js. */
+require('../assets/js/model-2026.js');
+const reference26 = require('./python-reference-2026.json');
+function calibrated() {
+  const model = structuredClone(globalThis.ANDREW_MODEL), c = globalThis.CALIBRATION_2026;
+  Object.assign(model.sim, c.sim);
+  for (const e of model.elements) {
+    if (c.eqn[e.id] !== undefined) e.eqn = c.eqn[e.id];
+    if (c.fill[e.id]) e.fill = c.fill[e.id];
+    if (c.set[e.id]) e.set = c.set[e.id];
+  }
+  return model;
+}
+for (const [name, sc] of Object.entries(reference26.scenarios)) {
+  test(`matches the calibrated Python model: ${name}`, () => {
+    const model = calibrated();
+    for (const id of sc.on) model.elements.find((e) => e.id === id).eqn = '1';
+    const r = E.run(model, { saveEvery: 52 });
+    for (const [week, row] of Object.entries(sc.rows)) {
+      const k = r.times.indexOf(+week);
+      reference26.columns.forEach((c, i) => {
+        const got = r.series[r.ids.indexOf(c)][k];
+        // The unit fix is in the equation here and in the constant in Python.
+        const want = c === 'Extra_Sec_places_pa' ? row[i] * 52 : row[i];
+        assert.ok(Math.abs(got - want) <= 1e-8 * Math.max(1, Math.abs(want)), `${c} at week ${week}: ${got} is not ${want}`);
+      });
+    }
+    const total = (id) => r.totals[r.ids.indexOf(id)].at(-1);
+    assert.ok(Math.abs(total('distressed_attempts') + total('black_hole_attempts') + total('spontaneous_suicide_attempts') - sc.totals.attempts) < 1e-6);
+    assert.ok(Math.abs(total('Suicides_Deaths_pw') - sc.totals.deaths) < 1e-6);
+  });
+}
+
 const sim = { start: 0, stop: 4, stepsPerUnit: 4, unit: 'week' };
 const stock = (id, eqn, inflows, outflows, more) => ({ id, name: id, type: 'stock', eqn, inflows, outflows, ...more });
 const flow = (id, eqn, more) => ({ id, name: id, type: 'flow', eqn, ...more });
@@ -52,4 +85,9 @@ test('operators follow STELLA precedence', () => {
   const val = (eqn) => E.run({ sim, elements: [aux('a', eqn)] }).series[0][0];
   assert.equal(val('2+3*4^2/8-1'), 7); assert.equal(val('-2^2'), -4);
   assert.equal(val('IF_THEN_ELSE(1 = 1 AND NOT 2 > 3, MAX(1,5), 0)'), 5);
+});
+test('a schedule changes on its dates and a stock can be set on a date', () => {
+  const r = E.run({ sim, elements: [aux('a', 'SCHEDULE(1, 2, 5, 3, 7)'), stock('S', '10', [], [], { set: [[2, 40]] })] });
+  assert.deepStrictEqual([...r.series[0]], [1, 1, 5, 7, 7]); assert.deepStrictEqual([...r.series[1]], [10, 10, 40, 40, 40]);
+  assert.match(E.compile({ sim, elements: [aux('a', 'SCHEDULE(1, 2)')] }).errors[0].message, /pairs/);
 });

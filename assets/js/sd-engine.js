@@ -30,6 +30,8 @@
     COS: [1, 1, (a) => `Math.cos(${a[0]})`],
     STEP: [2, 2, (a) => `(R.time>=${a[1]}?${a[0]}:0)`],
     RAMP: [2, 2, (a) => `(R.time>${a[1]}?(${a[0]})*(R.time-(${a[1]})):0)`],
+    // A value that changes on set dates: SCHEDULE(first value, time, value, time, value, ...)
+    SCHEDULE: [1, 199, (a) => { let out = a[0]; for (let i = 1; i + 1 < a.length; i += 2) out = `(R.time>=${a[i]}-1e-9?${a[i + 1]}:${out})`; return out; }],
     IF_THEN_ELSE: [3, 3, (a) => `((${a[0]})?(${a[1]}):(${a[2]}))`],
   };
   const CONSTANTS = { TIME: 'R.time', DT: 'R.dt', STARTTIME: 'R.start', STOPTIME: 'R.stop', PI: 'Math.PI' };
@@ -103,6 +105,7 @@
         expect(')');
         if (upper === 'INIT') { if (args.length !== 1) fail('INIT takes 1 input'); return initSlot(args[0]); }
         const [lo, hi, emit] = FUNCTIONS[upper];
+        if (upper === 'SCHEDULE' && args.length % 2 === 0) fail('SCHEDULE takes a first value, then pairs of a time and a value');
         if (args.length < lo || args.length > hi) fail(`${upper} takes ${lo === hi ? lo : lo + ' or more'} input${hi === 1 ? '' : 's'}`);
         return emit(args);
       }
@@ -130,7 +133,15 @@
   /* Slat queue: index 0 (at `head`) is oldest. Each leak removes
      original * fraction / steps from every slat per step, in priority order. */
   class Conveyor {
-    constructor(steps, amount, fractions) {
+    /* `fill` is [remaining, original] per slat, oldest first, for a conveyor
+       that starts part-way through a longer history. */
+    constructor(steps, amount, fractions, fill) {
+      if (fill) {
+        const held = fill[0].reduce((s, v) => s + v, 0), scale = Math.abs(held - amount) < 1e-6 ? 1 : held > 0 ? amount / held : 0;
+        this.n = steps; this.head = 0; this.leaky = fractions.length > 0;
+        this.remaining = Float64Array.from(fill[0], (v) => v * scale); this.original = Float64Array.from(fill[1], (v) => v * scale);
+        return;
+      }
       const total = Math.min(1, fractions.reduce((s, f) => s + clamp01(f), 0));
       let weights = 0;
       for (let i = 0; i < steps; i++) weights += 1 - total * (steps - 1 - i) / steps;
@@ -159,6 +170,8 @@
     }
     amount() { let s = 0; for (const v of this.remaining) s += v; return s; }
   }
+  /* The saved contents fit only while the transit time is unchanged. */
+  const usable = (fill, steps, amount) => (fill && fill[0].length === steps && fill[1].length === steps && (amount === 0 || fill[0].some((v) => v > 0)) ? fill : undefined);
   const clamp01 = (v) => Math.min(1, Math.max(0, v));
 
   /* ---------- compile ---------- */
@@ -294,7 +307,7 @@
       if (els[s].conveyor === undefined) continue;
       const length = make(c.len[s])(), k = Math.round(length * per);
       if (!(k >= 1) || k > 1e6 || Math.abs(k * dt - length) > 1e-9) throw new ModelError(`The transit time of ${els[s].name} has to be a positive multiple of 1/${per} ${sim.unit}`, els[s].id);
-      starting.push([s, new Conveyor(k, stock[s], leaks[s].map(request))]);
+      starting.push([s, new Conveyor(k, stock[s], leaks[s].map(request), usable(els[s].fill, k, stock[s]))]);
     }
     for (const [s, q] of starting) queues.set(s, q);
     booting = false;
@@ -306,9 +319,17 @@
     const series = els.map(() => new Float64Array(rows));
     const totals = els.map((e) => (e.type === 'flow' ? new Float64Array(rows) : null));
     let maxError = 0;
+    // Stocks brought into line with an outside figure on set dates: [[time, value], ...]
+    const setAt = new Map();
+    for (const s of stockIdx) for (const [t, v] of els[s].set || []) {
+      const k = Math.round((t - sim.start) * per);
+      if (queues.has(s)) throw new ModelError(`${els[s].name} is a conveyor, so it cannot be set on a date`, els[s].id);
+      if (k > 0) setAt.set(k, [...(setAt.get(k) || []), [s, v]]);
+    }
     const incomingRate = new Float64Array(n);
     for (let step = 0; step <= steps; step++) {
       R.time = sim.start + step * dt;
+      for (const [s, v] of setAt.get(step) || []) stock[s] = v;
       begin();
       for (const f of flowIdx) g(f);
       if (step % saveEvery === 0) {
