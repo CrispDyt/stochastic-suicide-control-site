@@ -22,4 +22,6 @@ python tools/build_calibrated_model.py "/path/to/Suicide Model"   # in that proj
 node --test tests/*.test.js
 ```
 
-In the 2026 version every policy starts in July 2026 at the strength of the original model, and extra secondary places are read as yearly.
+In the 2026 version every policy starts in July 2026 at the strength of the original model.
+
+Both versions add extra secondary places by the year. The STELLA file adds the yearly number every week (`Flow_31` lacks a division by 52), so `build_sandbox_model.py` corrects it, as `correct_capacity_units=True` does in the Python model. The policy's settings in the sandbox can switch the correction off.

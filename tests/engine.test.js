@@ -11,7 +11,8 @@ for (const [name, sc] of Object.entries(reference.scenarios)) {
     const model = structuredClone(globalThis.ANDREW_MODEL);
     const el = (id) => model.elements.find((e) => e.id === id);
     for (const [id, v] of Object.entries(sc.set)) el(id).eqn = String(v);
-    if (sc.unitFix) el('Flow_31').eqn = `(${el('Flow_31').eqn})/52`;
+    // The page adds secondary places by the year; without the fix the STELLA file adds them by the week.
+    if (!sc.unitFix) el('Flow_31').eqn = /^\((.*)\)\/52$/.exec(el('Flow_31').eqn)[1];
     const r = E.run(model, { saveEvery: 52 });
     for (const [week, row] of Object.entries(sc.rows)) {
       const k = r.times.indexOf(+week);

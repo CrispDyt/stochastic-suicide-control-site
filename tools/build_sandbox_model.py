@@ -103,6 +103,10 @@ def build(folder):
                 "y0": float(ys.get("min")), "y1": float(ys.get("max")),
                 "y": [float(v) for v in gf.findtext(NS + "ypts").split(",")],
             }
+        if name == "Flow_31":
+            # The STELLA file adds the yearly number of secondary places every week.
+            # Same fix as correct_capacity_units=True in the Python model.
+            item["eqn"] = f"({item['eqn']})/52"
         elements.append(item)
         by_key[key(name)] = item
 

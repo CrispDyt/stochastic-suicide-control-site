@@ -7,9 +7,9 @@
      undo history and unchanged run to compare with. */
   const VERSIONS = {
     2026: { years: '2026–2036', word: 'calibrated', store: 'suicide-control-sandbox-2026-v1', undo: [], redo: [], original: null },
-    2018: { years: '2018–2028', word: 'original', store: 'suicide-control-sandbox-v3', undo: [], redo: [], original: null },
+    2018: { years: '2018–2028', word: 'original', store: 'suicide-control-sandbox-v4', undo: [], redo: [], original: null },
   };
-  const CHOICE = 'suicide-control-sandbox-version', OLD_STORES = ['suicide-control-sandbox-v2', 'suicide-control-sandbox-v1'];
+  const CHOICE = 'suicide-control-sandbox-version', OLD_STORES = ['suicide-control-sandbox-v3', 'suicide-control-sandbox-v2', 'suicide-control-sandbox-v1'];
   const $ = (id) => document.getElementById(id);
   const SVGNS = 'http://www.w3.org/2000/svg';
 
@@ -1030,7 +1030,7 @@
       const list = settings.map(param);
       if (e.id === 'Sec_Service_Capacity_Increases_Off_On' && byId.has('Flow_31')) {
         const f = byId.get('Flow_31'), m = /^\((.*)\)\/52$/.exec(f.eqn);
-        list.push(h('label', { class: 'param' }, h('span', {}, 'Read places as yearly (divide by 52). The original adds this many each week'),
+        list.push(h('label', { class: 'param' }, h('span', {}, 'Read places as yearly (divide by 52). Unticked, this many are added each week, as in the STELLA file'),
           h('input', { type: 'checkbox', checked: !!m, onchange: () => setEquation(f, 'eqn', m ? m[1] : `(${f.eqn})/52`) })));
       }
       out.push(h('div', { class: 'lever' },
@@ -1490,10 +1490,18 @@
     $('unpin').textContent = `Compare with the ${v.word}`;
     if (now) showResults();
   }
+  /* Copies saved before the 2018 version added secondary places by the year. */
+  function yearlyPlaces(model) {
+    const fixed = window.ANDREW_MODEL.elements.find((e) => e.id === 'Flow_31').eqn, f = model.elements.find((e) => e.id === 'Flow_31');
+    if (f && fixed === `(${f.eqn})/52`) f.eqn = fixed;
+    return model;
+  }
   function savedCopy(v) {
     try {
-      const text = localStorage.getItem(VERSIONS[v].store), old = v === 2018 && !text && OLD_STORES.map((k) => localStorage.getItem(k)).find(Boolean);
-      return text ? readModel(JSON.parse(text)) : old ? dropScratch(readModel(JSON.parse(old))) : null;
+      const text = localStorage.getItem(VERSIONS[v].store), old = v === 2018 && !text && OLD_STORES.find((k) => localStorage.getItem(k));
+      if (text || !old) return text ? readModel(JSON.parse(text)) : null;
+      const model = yearlyPlaces(readModel(JSON.parse(localStorage.getItem(old))));
+      return old === OLD_STORES[0] ? model : dropScratch(model);
     } catch (err) { return null; }
   }
   function openVersion(v) {

@@ -118,8 +118,6 @@ def patch(folder, opening):
         for name, value in opening["initial"].items():
             if f"INIT({name})" in e["eqn"]:
                 eqn[k] = e["eqn"].replace(f"INIT({name})", repr(float(value)))
-    flow = site["Flow_31"]["eqn"]
-    eqn["Flow_31"] = f"({flow})/52"
     ranges = {}
     with open(folder / "research/ws2026_seven/uncertainty_2026.csv", encoding="utf-8-sig", newline="") as fh:
         for row in csv.DictReader(fh):
