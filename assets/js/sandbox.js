@@ -1012,6 +1012,12 @@
     Non_Sec_Service_Capacity_Increases_Off_On: ['Week_to_Start_non_sec_Service_Capacity_Increases', 'Extra_Non_sec_practitioners_pa'],
     Sec_Service_Capacity_Increases_Off_On: ['Week_to_Start_Sec_Service_Capacity_Increases', 'Extra_Sec_places_pa'],
   };
+  // Policies with a price, and their place on policies.html.
+  const COSTS = {
+    Sec_Service_Capacity_Increases_Off_On: 'beds', Non_Sec_Service_Capacity_Increases_Off_On: 'staff', Online_technology_enabled_care_on_off: 'online', Drain_Black_Hole_On_Off: 'reengage',
+    Headspace_for_young_people_on_off: 'headspace', Post_suicide_attempt_assertive_aftercare_Off_On: 'aftercare', Mental_Health_Hospital_to_Home_service_on_off: 'hospital-to-home',
+    Suicide_helpline_and_call_back_service_on_off: 'helpline', GP_GK_Training_Off_On: 'gp-training',
+  };
   const openLevers = new Set();
 
   function param(e) {
@@ -1038,7 +1044,7 @@
           h('label', { class: 'name', for: id }, NAMES[e.id] || title(e)),
           canTrace() ? h('button', { type: 'button', class: 'more', 'aria-pressed': String(detail === 'paths' && policy === e.id), 'aria-label': `Show the path of ${NAMES[e.id] || title(e)}`, title: 'Show how this policy works through the system', onclick: () => openPath(e.id) }, 'Path') : null,
           h('button', { type: 'button', class: 'more', 'aria-expanded': String(open), 'aria-label': `Settings for ${NAMES[e.id] || title(e)}`, onclick: () => { if (open) openLevers.delete(e.id); else openLevers.add(e.id); levers(); } }, open ? '−' : '+')),
-        open ? h('div', { class: 'params' }, list, h('button', { type: 'button', onclick: () => go(e.id) }, 'Show on the canvas')) : null));
+        open ? h('div', { class: 'params' }, list, h('button', { type: 'button', onclick: () => go(e.id) }, 'Show on the canvas'), COSTS[e.id] ? h('a', { class: 'cost-link', href: `policies.html#${COSTS[e.id]}` }, 'What it costs') : null) : null));
     }
     const base0 = ASSUMPTIONS.map((id) => byId.get(id)).filter((e) => e && /^\s*[\d.]+\s*$/.test(e.eqn));
     if (base0.length) out.push(h('h3', {}, 'Main assumptions'), h('div', { class: 'params', style: 'display:grid;gap:7px' }, base0.map(param)));
@@ -1530,4 +1536,6 @@
   try { if (localStorage.getItem(CHOICE) === '2018') chosen = 2018; } catch (err) { /* private window */ }
   setTool('select');
   if (openVersion(chosen)) toast('Your last version is back. Use Model file to restore the model');
+  const asked = /^#path=(\w+)$/.exec(location.hash);
+  if (asked && byId.has(asked[1]) && isSwitch(byId.get(asked[1])) && canTrace()) openPath(asked[1]);
 })();

@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Policies and costs · Stochastic Suicide Control</title>
+  <link rel="stylesheet" href="assets/css/style.css" />
+  <link rel="stylesheet" href="assets/css/policies.css?v=1" />
+</head>
+<body class="policies">
+  <header class="p-top">
+    <a class="brand" href="index.html">Stochastic Suicide Control</a>
+    <nav class="nav-links" aria-label="Site">
+      <a href="index.html">Home</a>
+      <a href="methods.html">Methods</a>
+      <a href="policies.html" aria-current="page">Policies</a>
+      <a href="sandbox.html">Sandbox</a>
+      <a href="results.html">Results</a>
+    </nav>
+  </header>
+
+  <main class="container">
+    <h1>Policies and costs</h1>
+    <p class="subtitle">Nine policies can be bought in the Western Sydney 2026 model. For each one, see what a year costs, where the price comes from and how the spending changes the model.</p>
+
+    <div class="p-layout">
+      <nav aria-label="Policies"><ul id="policyList"></ul></nav>
+      <article id="policy"></article>
+    </div>
+
+    <section class="p-foot">
+      <h2>Reading these figures</h2>
+      <p>Prices are in Australian dollars at 2026 levels and cover new spending only. Together, all policies share a yearly budget of A$30 million. The money decides how many places, beds or staff are bought. The model works out what happens to people’s health.</p>
+      <p>A “direct fall in attempts” describes one flow in the model with everything else held still. The change across the region is different, because people move between services and queues form.</p>
+      <p>The sandbox runs each policy at the strength of the original model, not at the amounts entered here.</p>
+      <p>These policies are also in the model but have no price yet: <span id="unpriced"></span></p>
+      <p>This is a research model for comparing policies at population level. It does not assess or predict risk for any person. In Australia, Lifeline is available on 13 11 14 at any time; in an emergency call 000.</p>
+    </section>
+  </main>
+
+  <script src="assets/js/policy-costs.js?v=1"></script>
+  <script src="assets/js/policies.js?v=1"></script>
+</body>
+</html>

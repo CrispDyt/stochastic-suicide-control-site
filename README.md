@@ -2,6 +2,10 @@
 
 Static site, deployed to GitHub Pages from `main`. There is no build step.
 
+## Policies and costs
+
+`policies.html` shows the nine priced policies one at a time: a calculator, how the price is built, and how the spending enters the model. All arithmetic is in `assets/js/policy-costs.js`, and `tests/policy-costs.test.js` checks each price against its sources. Text and source links are in `assets/js/policies.js`.
+
 ## Sandbox
 
 `sandbox.html` is a stock-and-flow editor that runs in the page. It opens with the Western Sydney model on the original STELLA canvas layout. The "Full model" menu switches between two versions: the 2026 calibration (July 2026 to June 2036) and the original model (2018 to 2028).
