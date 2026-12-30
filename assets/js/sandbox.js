@@ -1016,7 +1016,7 @@
   const COSTS = {
     Sec_Service_Capacity_Increases_Off_On: 'beds', Non_Sec_Service_Capacity_Increases_Off_On: 'staff', Online_technology_enabled_care_on_off: 'online', Drain_Black_Hole_On_Off: 'reengage',
     Headspace_for_young_people_on_off: 'headspace', Post_suicide_attempt_assertive_aftercare_Off_On: 'aftercare', Mental_Health_Hospital_to_Home_service_on_off: 'hospital-to-home',
-    Suicide_helpline_and_call_back_service_on_off: 'helpline', GP_GK_Training_Off_On: 'gp-training',
+    Suicide_helpline_and_call_back_service_on_off: 'helpline', GP_GK_Training_Off_On: 'gp-training', Sub_acute_community_Mx_of_severe_persistant_mental_disorder_on_off: 'sub-acute',
   };
   const openLevers = new Set();
 

@@ -20,6 +20,7 @@
     page: link('https://doi.org/10.1177/0004867418767315', 'Page et al. 2018'),
     notice: link('https://www.health.nsw.gov.au/Performance/Documents/western-sydney-notice.pdf#page=1', 'NSW Health, Western Sydney funding 2026–27'),
     budget: link('https://www.health.nsw.gov.au/mentalhealth/pages/budget.aspx', 'NSW Health, mental health budget'),
+    isaacs: link('https://researchmgt.monash.edu/ws/portalfiles/portal/263209202/234987379_oa.pdf#page=3', 'Isaacs et al. 2018, Table 1, p. 588'),
     mcfall: link('https://psychiatryonline.org/doi/full/10.1176/appi.ps.51.3.369', 'McFall et al. 2000 (United States)'),
   };
   const OWN = 'Study assumption';
@@ -174,9 +175,31 @@
       model: 'The original model’s three-year uptake curve limits how many new GPs can train each year. The remaining skill of all trained GPs is added up (E), and the recognition rate becomes 10% × (1 + 50% × E ÷ 1,400). With all 980 at full skill it reaches 13.5%.',
       notes: ['Skills fade with a five-year time constant, so 54.9% remains after three years. A refresher restores half of what was lost. Both are assumptions.', 'The price covers the course only. Pay for GPs’ time and local program management are not included.', 'Every GP is assumed to see the same number of patients.'],
     },
+    {
+      id: 'sub-acute', sandbox: 'Sub_acute_community_Mx_of_severe_persistant_mental_disorder_on_off', name: 'Sub-acute community management', short: 'per person-year of support', price: PRICE.subacute,
+      lead: 'Buys care coordination for people with severe, persistent mental illness. Support workers learn what each person needs, contact agencies and arrange follow-up.',
+      inputs: [budget(3711604, 1)],
+      run: (v, p) => {
+        const r = C.subacute(v, p), full = v.budget > C.SUBACUTE_CAP * p;
+        return { cost: r.cost, rows: [['Person-years of support bought', num(r.n, 1)], ['Strength, compared with the original model', pct(r.q)], ['Move from hospital to community treatment', `5% → ${pct(r.stepDown, 2)} a year`], ['Direct fall in the flow from vulnerable to distressed', drop(r.distressMultiplier)], ...(full ? [['Left for other policies', money(v.budget - r.cost)]] : [])],
+          model: [['Policy switch', r.n ? 'on' : 'off'], ['Base to Non Sec Mpr', num(r.stepDownInput, 3)], ['Base Stress Reduction attributable to Community Services %', num(r.stressInput, 3)]] };
+      },
+      eq: ['Person-years N = budget ÷ price, up to 400. Strength q = N ÷ 400', 'Price = yearly government running cost ÷ participants, in 2026 prices', `(87,503 + 1,240,916) ÷ 100 × 103.64 ÷ 74.1875 = ${money(build.subacutePrice(), 2)}`],
+      table: [
+        ['Program management, 12 months', 'A$87,503', SRC.isaacs], ['Service coordination agencies, 12 months', 'A$1,240,916', SRC.isaacs],
+        ['Participants', '100', 'Worked out from the same table: A$1,343,419 total yearly cost ÷ A$13,434.19 each'],
+        ['One-off start-up cost', 'A$232,128, left out', SRC.isaacs],
+        ['Price index, 2014–15 average', '74.1875', SRC.cpi], ['Price index, September 2026', '103.64', SRC.cpi],
+        ['Average time between assessments', '50.8 weeks', link('https://researchmgt.monash.edu/ws/portalfiles/portal/282325350/281449329_oa.pdf#page=4', 'Isaacs et al. 2019, pp. 4–5')], ['New people each year', '408', OWN],
+      ],
+      extra: `<h4>What different amounts buy</h4><div class="scroll"><table><thead><tr><th>Person-years</th><th>Yearly cost</th><th>Strength</th><th>Hospital to community, per year</th><th>Fall in flow into distress</th></tr></thead><tbody>${[0, 100, 200, 300, 400].map((n) => { const r = C.subacute({ budget: n * PRICE.subacute.base }, PRICE.subacute.base); return `<tr><td>${n}</td><td>${n ? 'A$' + num(r.cost / 1e6, 2) + 'm' : 'A$0'}</td><td>${pct(r.q, 0)}</td><td>${pct(r.stepDown, 2)}</td><td>${pct(1 - r.distressMultiplier, 2)}</td></tr>`; }).join('')}</tbody></table></div>
+        <h4>Why the limit is 400</h4><p>One person-year is 12 months of support for one person, or six months for two. If 408 people join each year and stay about 50.8 weeks, the service needs 408 × 50.8 ÷ 52 = 398.6 person-years, rounded to 400.</p>`,
+      model: 'The original model has two effects at full strength: the yearly rate of moving from hospital to community treatment doubles from 5% to 10%, and the flow from vulnerable to distressed falls by 5%. Both are scaled by q. The switch only tests for zero, so half strength is set with the two inputs above and never by entering 0.5 in the switch.',
+      notes: ['The price comes from one Partners in Recovery program in Gippsland, Victoria. A Western Sydney contract price is still needed.', 'The source gives no price year. 2014–15 is assumed.', 'Matching 400 person-years to the original model’s full effect, and scaling both effects in a straight line, are assumptions.', 'The price is taken to be the same from 0 to 400 person-years, using existing management. Staff, training, flexible funds and IT are included.', 'There is no rollout period. The strength stays the same all year and is set again from the next year’s budget.', 'People who continue from the year before are covered by the capacity bought this year.'],
+    },
   ];
 
-  const UNPRICED = ['Assessment capacity growth', 'Community infrastructure spending', 'Hospital staff and training', 'Community support programs', 'Sub-acute community management'];
+  const UNPRICED = ['Assessment capacity growth', 'Community infrastructure spending', 'Hospital staff and training', 'Community support programs'];
 
   /* ---------- page ---------- */
 

@@ -50,3 +50,12 @@ test('aftercare and headspace at the original strength', () => {
   near(C.aftercare({ budget: 1e6 }, 1207.42).multiplier, 1 / 1.16, 1e-12); near(C.aftercare({ budget: 1e6 }, 1207.42).eligible, 748.14, 0.005);
   const h = C.headspace({ share: 10 }, 1641.80); near(h.people, 5292.93, 0.005); near(h.multiplier, 0.9875, 1e-12);
 });
+test('sub-acute community management: price, limit and the five published steps', () => {
+  const p = C.PRICE.subacute.base; near(p, 18558.02, 0.005);
+  for (const [n, cost, rate, fall] of [[0, 0, 0.05, 0], [100, 1.8558e6, 0.0625, 0.0125], [200, 3.7116e6, 0.075, 0.025], [300, 5.5674e6, 0.0875, 0.0375], [400, 7.4232e6, 0.10, 0.05]]) {
+    const r = C.subacute({ budget: n * p }, p);
+    near(r.n, n, 1e-9); near(r.cost, cost, 50); near(r.stepDown, rate, 1e-12); near(1 - r.distressMultiplier, fall, 1e-12);
+    near(r.stepDownInput, 1 + n / 400, 1e-12); near(r.stressInput, 5 * n / 400, 1e-12);
+  }
+  const all = C.subacute({ budget: 3e7 }, p); assert.equal(all.n, 400); near(all.cost / 3e7, 0.2474, 0.00005);
+});

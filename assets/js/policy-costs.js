@@ -6,7 +6,7 @@
   // State of the 2026 calibration on 1 July 2026 (see model-2026.js).
   const START = { distressed: 211717.23113920388, blackHole: 23621.976432813746, inpatients: 310.4309908341944, stayWeeks: 4.089059036872859, attemptSurvivorsPerWeek: 14.3873058789953, staff: 126.86656956494205, beds: 313 };
   const ANNUAL_BUDGET = 30000000;
-  const CPI = { now: 103.64, y2024: 96.3125, fy2021: 81.6025, fy2019to20: 79.78625 };
+  const CPI = { now: 103.64, y2024: 96.3125, fy2021: 81.6025, fy2019to20: 79.78625, fy2015: 74.1875 };
 
   /* STELLA graph functions, read with straight lines between points. */
   const curve = (ys, x0, x1) => (x) => {
@@ -38,6 +38,7 @@
   const helplinePrice = () => 39 + 4 * helplineCall();
   const gpPrice = () => 360 * CPI.now / CPI.y2024;
   const gpRefresherEstimate = () => 387.39 * 3 / 6.5;
+  const subacutePrice = () => (87503 + 1240916) / 100 * CPI.now / CPI.fy2015;
   const blackHoleCheck = () => { const tried = 104.19 * (3 * 10 + 15) / 60; return tried / (48 / 302) + 3 * 104.19; };
 
   /* Prices charged, as set in the study. low and high are the uncertainty range where one is set. */
@@ -48,6 +49,7 @@
     headspace: { low: 1231.35, base: 1641.80, high: 2216.43 },
     aftercare: { low: 905.57, base: 1207.42, high: 1630.02 },
     h2h: { base: 2445.20 }, helpline: { base: 570.91 }, gp: { base: 387.39 }, gpRefresher: { base: 180 },
+    subacute: { base: subacutePrice() }, // charged unrounded
   };
   // Work in cents so that whole numbers of units are not lost to rounding.
   const units = (budget, price) => Math.max(0, Math.floor(Math.round(budget * 100) / Math.round(price * 100)));
@@ -85,6 +87,12 @@
     const n = units(budget, price), share = Math.min(n / (distressed || START.distressed), 0.4);
     return { n, cost: n * price, share, multiplier: 1 - 0.11 * share };
   }
+  // Person-years can be bought in part, up to 400. The strength q scales both of the original effects.
+  const SUBACUTE_CAP = 400;
+  function subacute({ budget }, price) {
+    const n = Math.min(Math.max(budget, 0) / price, SUBACUTE_CAP), q = n / SUBACUTE_CAP;
+    return { n, cost: n * price, q, stepDown: 0.05 * (1 + q), stepDownInput: 1 + q, stressInput: 5 * q, distressMultiplier: 1 - 0.05 * q };
+  }
   const gpPlaces = (trained) => Math.max(0, Math.floor(980 * gpRollout(Math.min(156, gpWeek(trained / 980) + 52)) - trained + 1e-9));
   function gpSplit(budget, places, eligible) {
     const first = PRICE.gp.base, again = PRICE.gpRefresher.base;
@@ -94,7 +102,7 @@
   const gp = ({ budget, trained, eligible }) => ({ places: gpPlaces(trained), ...gpSplit(budget, gpPlaces(trained), Math.min(eligible, trained)) });
   const gpRecognition = (gain) => 0.10 * (1 + 0.5 * gain / 1400);
 
-  const api = { START, ANNUAL_BUDGET, CPI, PRICE, units, beds, staff, online, reengage, headspace, aftercare, hospitalToHome, helpline, gp, gpSplit, gpPlaces, gpRecognition,
-    build: { bedPrice, staffPrice, onlinePrice, headspacePrice, aftercareHour, aftercarePrice, h2hPrice, helplineHour, helplineCall, helplinePrice, gpPrice, gpRefresherEstimate, blackHoleCheck } };
+  const api = { START, ANNUAL_BUDGET, CPI, PRICE, units, beds, staff, online, reengage, headspace, aftercare, hospitalToHome, helpline, subacute, SUBACUTE_CAP, gp, gpSplit, gpPlaces, gpRecognition,
+    build: { bedPrice, staffPrice, onlinePrice, headspacePrice, aftercareHour, aftercarePrice, h2hPrice, helplineHour, helplineCall, helplinePrice, gpPrice, gpRefresherEstimate, subacutePrice, blackHoleCheck } };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.PolicyCosts = api;
 })(typeof self !== 'undefined' ? self : globalThis);
