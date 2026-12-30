@@ -4,7 +4,7 @@ Static site, deployed to GitHub Pages from `main`. There is no build step.
 
 ## Policies and costs
 
-`policies.html` shows the nine priced policies one at a time: a calculator, how the price is built, and how the spending enters the model. All arithmetic is in `assets/js/policy-costs.js`, and `tests/policy-costs.test.js` checks each price against its sources. Text and source links are in `assets/js/policies.js`.
+`policies.html` shows the ten priced policies one at a time: a calculator, how the price is built, and how the spending enters the model. All arithmetic is in `assets/js/policy-costs.js`, and `tests/policy-costs.test.js` checks each price against its sources. Text and source links are in `assets/js/policies.js`.
 
 ## Sandbox
 
