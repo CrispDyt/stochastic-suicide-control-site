@@ -249,7 +249,7 @@
   const wrap = (result) => Object.assign(result, { at: new Map(result.ids.map((id, i) => [id, i])) });
 
   let runTimer, clock, latest = 0;
-  function changed() { traces.clear(); traceJob++; stop('trace'); validate(); saveSoon(); if ($('auto').checked) { clearTimeout(runTimer); runTimer = setTimeout(run, 160); } else status('Changed since the last run'); }
+  function changed() { traces.clear(); traceJob++; tracing = null; stop('trace'); validate(); saveSoon(); if ($('auto').checked) { clearTimeout(runTimer); runTimer = setTimeout(run, 160); } else status('Changed since the last run'); }
   function validate() {
     const before = new Set(check.errors.map((e) => e.id));
     check = E.compile(M);
@@ -1045,6 +1045,12 @@
     Non_Sec_Service_Capacity_Increases_Off_On: ['Week_to_Start_non_sec_Service_Capacity_Increases', 'Extra_Non_sec_practitioners_pa'],
     Sec_Service_Capacity_Increases_Off_On: ['Week_to_Start_Sec_Service_Capacity_Increases', 'Extra_Sec_places_pa'],
   };
+  // Policies with a price, and their place on policies.html.
+  const COSTS = {
+    Sec_Service_Capacity_Increases_Off_On: 'beds', Non_Sec_Service_Capacity_Increases_Off_On: 'staff', Online_technology_enabled_care_on_off: 'online', Drain_Black_Hole_On_Off: 'reengage',
+    Headspace_for_young_people_on_off: 'headspace', Post_suicide_attempt_assertive_aftercare_Off_On: 'aftercare', Mental_Health_Hospital_to_Home_service_on_off: 'hospital-to-home',
+    Suicide_helpline_and_call_back_service_on_off: 'helpline', GP_GK_Training_Off_On: 'gp-training', Sub_acute_community_Mx_of_severe_persistant_mental_disorder_on_off: 'sub-acute',
+  };
   const openLevers = new Set();
 
   function param(e) {
@@ -1071,7 +1077,7 @@
           h('label', { class: 'name', for: id }, NAMES[e.id] || title(e)),
           canTrace() ? h('button', { type: 'button', class: 'more', 'aria-pressed': String(detail === 'paths' && policy === e.id), 'aria-label': `Show the path of ${NAMES[e.id] || title(e)}`, title: 'Show how this policy works through the system', onclick: () => openPath(e.id) }, 'Path') : null,
           h('button', { type: 'button', class: 'more', 'aria-expanded': String(open), 'aria-label': `Settings for ${NAMES[e.id] || title(e)}`, onclick: () => { if (open) openLevers.delete(e.id); else openLevers.add(e.id); levers(); } }, open ? '−' : '+')),
-        open ? h('div', { class: 'params' }, list, h('button', { type: 'button', onclick: () => go(e.id) }, 'Show on the canvas')) : null));
+        open ? h('div', { class: 'params' }, list, h('button', { type: 'button', onclick: () => go(e.id) }, 'Show on the canvas'), COSTS[e.id] ? h('a', { class: 'cost-link', href: `policies.html#${COSTS[e.id]}` }, 'What it costs') : null) : null));
     }
     const base0 = ASSUMPTIONS.map((id) => byId.get(id)).filter((e) => e && /^\s*[\d.]+\s*$/.test(e.eqn));
     if (base0.length) out.push(h('h3', {}, 'Main assumptions'), h('div', { class: 'params', style: 'display:grid;gap:7px' }, base0.map(param)));
@@ -1190,7 +1196,7 @@
      equations and pipes of the model on screen; the changes come from running
      that model with the policy off and on. */
   const ATTEMPTS = 'Suicide_Attempts', DEATHS = 'Suicides_Deaths_pw';
-  let policy = null, onModel = false, fromDiagram = false, trace = null, ranking = null, traceJob = 0;
+  let policy = null, onModel = false, fromDiagram = false, trace = null, ranking = null, traceJob = 0, tracing = null; // tracing: the policy being worked out now
   const traces = new Map();
   const canTrace = () => byId.has(ATTEMPTS) && byId.has(DEATHS) && M.elements.some(isSwitch);
   const onDiagram = () => detail === 'paths' && !onModel;
@@ -1284,9 +1290,13 @@
     if (check.errors.length) { trace = null; showErrors(); showTrace(); return; }
     if (traces.has(policy)) { trace = traces.get(policy); showTrace(); return; }
     trace = null; showTrace();
-    const id = policy, mine = ++traceJob, got = {}; stop('trace');
+    if (tracing === policy) return;
+    stop('trace'); tracing = policy;
+    const id = policy, mine = ++traceJob, got = {};
     for (const on of [false, true]) simulate(withSwitch(id, on), (msg) => {
-      if (mine !== traceJob || detail !== 'paths') return;
+      if (mine !== traceJob) return;
+      if (detail !== 'paths' || msg.error) tracing = null;
+      if (detail !== 'paths') return;
       if (msg.error) { status(msg.error.message, msg.error.id); return; }
       got[on] = wrap(msg.result);
       if (!got.true || !got.false) return;
@@ -1296,7 +1306,7 @@
       }));
       const found = findRoutes(id, (n) => Math.abs(change.get(n).rel) > 1e-5);
       trace = { id, change, ...found, nodes: new Set([id, ...found.edges.flat()]), totals: [tenYear(got.false), tenYear(got.true)] };
-      traces.set(id, trace); showTrace();
+      tracing = null; traces.set(id, trace); showTrace();
     }, 'trace');
   }
   function deltaText(c) {
@@ -1567,7 +1577,7 @@
   if (SERVER !== null) {
     try { python = localStorage.getItem(ENGINE) !== 'browser'; } catch (err) { /* private window */ }
     $('engine').value = python ? 'python' : 'browser'; $('engineBox').hidden = false;
-    $('engine').onchange = (ev) => { python = ev.target.value === 'python'; keep(ENGINE, ev.target.value); stop('run', 'trace', 'rank'); ranking = null; run(); };
+    $('engine').onchange = (ev) => { python = ev.target.value === 'python'; keep(ENGINE, ev.target.value); stop('run', 'trace', 'rank'); traceJob++; tracing = null; ranking = null; run(); };
   }
 
   /* ---------- start ---------- */
@@ -1576,4 +1586,6 @@
   try { if (localStorage.getItem(CHOICE) === '2018') chosen = 2018; } catch (err) { /* private window */ }
   setTool('select');
   if (openVersion(chosen)) toast('Your last version is back. Use Model file to restore the model');
+  const asked = /^#path=(\w+)$/.exec(location.hash);
+  if (asked && byId.has(asked[1]) && isSwitch(byId.get(asked[1])) && canTrace()) openPath(asked[1]);
 })();
