@@ -205,7 +205,36 @@
     worker.onmessage = (ev) => { const cb = waiting.get(ev.data.job); waiting.delete(ev.data.job); if (cb) cb(ev.data); };
     worker.onerror = () => { worker = null; for (const [id, cb] of waiting) { waiting.delete(id); cb({ job: id, retry: true }); } };
   } catch (err) { worker = null; }
-  function simulate(model, done) {
+  /* With a server set in server-config.js, runs go to the Python model there.
+     If it cannot be reached, the same run is done here and the page says so.
+     `lane` groups runs that are stopped together when newer ones replace them. */
+  const SERVER = typeof window.MODEL_SERVER === 'string' ? window.MODEL_SERVER.replace(/\/+$/, '') : null, ENGINE = 'suicide-control-sandbox-engine';
+  let python = SERVER !== null;
+  const lanes = new Map();
+  const stop = (...names) => names.forEach((n) => { (lanes.get(n) || []).forEach((c) => c.abort()); lanes.delete(n); });
+  async function ask(model, background, signal) {
+    const lost = (why) => { throw Object.assign(new Error(why), { lost: true }); };
+    let res, body;
+    // Only what the simulation uses: positions and labels stay in the browser.
+    const elements = model.elements.map(({ id, name, type, eqn, inflows, outflows, conveyor, leak, gf, fill, set }) => ({ id, name, type, eqn, inflows, outflows, conveyor, leak, gf, fill, set }));
+    try { res = await fetch(`${SERVER}/api/run`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ model: { sim: model.sim, elements }, background }), signal }); } catch (err) { if (signal.aborted) throw err; lost('The Python server could not be reached'); }
+    try { body = await res.json(); } catch (err) { if (signal.aborted) throw err; lost('The Python server did not answer properly'); }
+    if (res.ok && body.result) return { result: body.result };
+    if (res.status === 422 && body.error) return { error: body.error };
+    return lost(body.error && body.error.message ? body.error.message : 'The Python server did not answer properly');
+  }
+  function simulate(model, done, lane) {
+    if (!python) return simulateHere(model, done);
+    const id = ++job, control = new AbortController();
+    lanes.set(lane, [...(lanes.get(lane) || []), control]);
+    ask(model, lane === 'rank', control.signal).then((msg) => { if (!control.signal.aborted) done({ job: id, python: true, ...msg }); }, (err) => {
+      if (control.signal.aborted) return;
+      if (err.lost) simulateHere(model, (msg) => { if (!control.signal.aborted) done({ ...msg, job: id, lost: err.message }); });
+      else done({ job: id, error: { message: err.message } });
+    });
+    return id;
+  }
+  function simulateHere(model, done) {
     const id = ++job;
     const inPage = () => setTimeout(() => {
       let out;
@@ -219,8 +248,8 @@
   }
   const wrap = (result) => Object.assign(result, { at: new Map(result.ids.map((id, i) => [id, i])) });
 
-  let runTimer, latest = 0;
-  function changed() { traces.clear(); validate(); saveSoon(); if ($('auto').checked) { clearTimeout(runTimer); runTimer = setTimeout(run, 160); } else status('Changed since the last run'); }
+  let runTimer, clock, latest = 0;
+  function changed() { traces.clear(); traceJob++; tracing = null; stop('trace'); validate(); saveSoon(); if ($('auto').checked) { clearTimeout(runTimer); runTimer = setTimeout(run, 160); } else status('Changed since the last run'); }
   function validate() {
     const before = new Set(check.errors.map((e) => e.id));
     check = E.compile(M);
@@ -228,19 +257,23 @@
   }
   function run() {
     clearTimeout(runTimer);
-    if (check.errors.length) { showErrors(); return; }
+    if (check.errors.length) { stop('run'); clearInterval(clock); latest = 0; showErrors(); return; }
     if (!M.elements.some((e) => e.type === 'stock')) { now = null; status('Add a stock to run the model'); showResults(); return; }
-    status('Running…');
+    stop('run'); clearInterval(clock);
+    const began = Date.now(), wait = () => status(python ? `Running the Python model on the server… ${Math.round((Date.now() - began) / 1000)} s` : 'Running…');
+    wait(); if (python) clock = setInterval(wait, 1000);
     const id = simulate(M, (msg) => {
       if (msg.job !== latest) return;
+      clearInterval(clock);
       if (msg.error) { status(msg.error.message, msg.error.id); return; }
       now = wrap(msg.result);
       week = Math.min(week, now.times.length - 1);
       const last = now.times[now.times.length - 1];
-      status(`Ran ${last - now.times[0]} ${M.sim.unit}s in ${((last - now.times[0]) * M.sim.stepsPerUnit).toLocaleString('en-AU')} steps`);
+      const size = `${last - now.times[0]} ${M.sim.unit}s in ${((last - now.times[0]) * M.sim.stepsPerUnit).toLocaleString('en-AU')} steps`;
+      status(msg.python ? `The Python model ran ${size} (${msg.result.seconds} s of computing)` : msg.lost ? `${msg.lost}. Ran ${size} in this browser instead` : SERVER === null ? `Ran ${size}` : `Ran ${size} in this browser`);
       showResults();
       if (detail === 'paths') tracePolicy();
-    });
+    }, 'run');
     latest = id;
   }
   function status(text, badId) {
@@ -1163,7 +1196,7 @@
      equations and pipes of the model on screen; the changes come from running
      that model with the policy off and on. */
   const ATTEMPTS = 'Suicide_Attempts', DEATHS = 'Suicides_Deaths_pw';
-  let policy = null, onModel = false, fromDiagram = false, trace = null, ranking = null, traceJob = 0;
+  let policy = null, onModel = false, fromDiagram = false, trace = null, ranking = null, traceJob = 0, tracing = null; // tracing: the policy being worked out now
   const traces = new Map();
   const canTrace = () => byId.has(ATTEMPTS) && byId.has(DEATHS) && M.elements.some(isSwitch);
   const onDiagram = () => detail === 'paths' && !onModel;
@@ -1257,9 +1290,13 @@
     if (check.errors.length) { trace = null; showErrors(); showTrace(); return; }
     if (traces.has(policy)) { trace = traces.get(policy); showTrace(); return; }
     trace = null; showTrace();
+    if (tracing === policy) return;
+    stop('trace'); tracing = policy;
     const id = policy, mine = ++traceJob, got = {};
     for (const on of [false, true]) simulate(withSwitch(id, on), (msg) => {
-      if (mine !== traceJob || detail !== 'paths') return;
+      if (mine !== traceJob) return;
+      if (detail !== 'paths' || msg.error) tracing = null;
+      if (detail !== 'paths') return;
       if (msg.error) { status(msg.error.message, msg.error.id); return; }
       got[on] = wrap(msg.result);
       if (!got.true || !got.false) return;
@@ -1269,8 +1306,8 @@
       }));
       const found = findRoutes(id, (n) => Math.abs(change.get(n).rel) > 1e-5);
       trace = { id, change, ...found, nodes: new Set([id, ...found.edges.flat()]), totals: [tenYear(got.false), tenYear(got.true)] };
-      traces.set(id, trace); showTrace();
-    });
+      tracing = null; traces.set(id, trace); showTrace();
+    }, 'trace');
   }
   function deltaText(c) {
     if (!c || Math.abs(c.rel) < 5e-4) return 'little change';
@@ -1419,26 +1456,31 @@
     out.push(h('h3', {}, 'All policies'));
     if (ranking && ranking.key === rankKey()) {
       out.push(h('table', { class: 'rank' }, h('thead', {}, h('tr', {}, h('th', {}, 'One at a time'), h('th', {}, 'Attempts'), h('th', {}, 'Deaths'))), h('tbody', {}, ranking.rows.map((r) => h('tr', {}, h('td', {}, h('button', { type: 'button', onclick: () => openPath(r.id) }, policyName(r.id))), ...['attempts', 'deaths'].map((k) => h('td', {}, `${r[k] > 0.05 ? '+' : r[k] < -0.05 ? '−' : ''}${Math.abs(r[k]).toFixed(1)}%`)))))));
-    } else out.push(h('button', { type: 'button', disabled: !!(ranking && ranking.busy) || !!check.errors.length || !tenYear(now), onclick: rankAll }, ranking && ranking.busy ? 'Comparing…' : 'Compare all policies'));
+    } else out.push(h('button', { type: 'button', disabled: !!(ranking && ranking.busy) || !!check.errors.length || !tenYear(now), onclick: rankAll }, ranking && ranking.busy ? ranking.busy : 'Compare all policies'));
     box.dataset.for = ''; const pane = box.parentElement, top = pane.scrollTop; box.replaceChildren(...out.flat()); pane.scrollTop = top;
   }
   const rankKey = () => JSON.stringify(M.elements.map((e) => [e.eqn, e.gf, e.conveyor, e.leak, e.inflows, e.outflows]));
   /* Each policy alone against no policy, on the model as it is now. */
   function rankAll() {
-    const key = rankKey(), list = M.elements.filter(isSwitch), none = clone(M), rows = []; ranking = { busy: true };
+    const key = rankKey(), list = M.elements.filter(isSwitch), none = clone(M), rows = []; ranking = { busy: 'Comparing…' };
     none.elements.forEach((e) => { if (isSwitch(e)) e.eqn = '0'; });
     const show = () => { if (detail === 'paths' && !sel.size) inspector(); };
     show();
-    const step = (i, zero) => {
-      const m = clone(none); if (i >= 0) m.elements.find((e) => e.id === list[i].id).eqn = '1';
+    // All at once: the worker takes them in turn, the server several at a time.
+    stop('rank'); const got = new Map(), mine = ranking;
+    [null, ...list].forEach((policyOn) => {
+      const m = clone(none); if (policyOn) m.elements.find((e) => e.id === policyOn.id).eqn = '1';
       simulate(m, (msg) => {
+        if (ranking !== mine) return;
         const t = msg.result && tenYear(wrap(msg.result));
-        if (!t || rankKey() !== key) { ranking = null; show(); return; }
-        if (i >= 0) rows.push({ id: list[i].id, attempts: (t.attempts / zero.attempts - 1) * 100, deaths: (t.deaths / zero.deaths - 1) * 100 });
-        if (i + 1 < list.length) step(i + 1, zero || t); else { ranking = { key, rows: rows.sort((x, y) => x.deaths - y.deaths) }; show(); }
-      });
-    };
-    step(-1, null);
+        if (!t || rankKey() !== key) { stop('rank'); ranking = null; show(); return; }
+        got.set(policyOn && policyOn.id, t); mine.busy = `Comparing… ${got.size} of ${list.length + 1}`; show();
+        if (got.size <= list.length) return;
+        const zero = got.get(null);
+        for (const e of list) rows.push({ id: e.id, attempts: (got.get(e.id).attempts / zero.attempts - 1) * 100, deaths: (got.get(e.id).deaths / zero.deaths - 1) * 100 });
+        ranking = { key, rows: rows.sort((x, y) => x.deaths - y.deaths) }; show();
+      }, 'rank');
+    });
   }
 
   /* ---------- toolbar ---------- */
@@ -1512,7 +1554,7 @@
   }
   function openVersion(v) {
     version = v; undo = VERSIONS[v].undo; redo = VERSIONS[v].redo;
-    ranking = null; $('versionName').textContent = VERSIONS[v].years;
+    stop('run', 'trace', 'rank'); clearInterval(clock); ranking = null; $('versionName').textContent = VERSIONS[v].years;
     document.querySelectorAll('[data-version]').forEach((b) => b.setAttribute('aria-pressed', +b.dataset.version === v));
     const mine = savedCopy(v);
     now = null; latest = 0; compareWithOriginal(); historyButtons();
@@ -1520,7 +1562,7 @@
       if (!msg.result) return;
       VERSIONS[v].original = wrap(msg.result);
       if (version === v && !base) compareWithOriginal();
-    });
+    }, 'published');
     load(mine || published(v), false);
     return mine;
   }
@@ -1529,6 +1571,14 @@
     closeMenu(); const v = +b.dataset.version; if (v === version) return;
     saveNow(); keep(CHOICE, String(v)); openVersion(v);
   }; });
+
+  /* ---------- where the model runs ---------- */
+
+  if (SERVER !== null) {
+    try { python = localStorage.getItem(ENGINE) !== 'browser'; } catch (err) { /* private window */ }
+    $('engine').value = python ? 'python' : 'browser'; $('engineBox').hidden = false;
+    $('engine').onchange = (ev) => { python = ev.target.value === 'python'; keep(ENGINE, ev.target.value); stop('run', 'trace', 'rank'); traceJob++; tracing = null; ranking = null; run(); };
+  }
 
   /* ---------- start ---------- */
 

@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Sandbox · Stochastic Suicide Control</title>
   <link rel="stylesheet" href="assets/css/style.css" />
-  <link rel="stylesheet" href="assets/css/sandbox.css?v=5" />
+  <link rel="stylesheet" href="assets/css/sandbox.css?v=6" />
 </head>
 <body class="sandbox">
   <header class="sb-top">
@@ -49,6 +49,7 @@
     </details>
     <input type="file" id="fileInput" accept=".json,application/json" hidden />
     <label class="check"><input type="checkbox" id="auto" checked /> Run on every change</label>
+    <label class="check" id="engineBox" hidden>Run in <select id="engine"><option value="python">Python</option><option value="browser">Browser</option></select></label>
     <button type="button" class="run" id="run">Run</button>
   </div>
 
@@ -105,6 +106,7 @@
   <script src="assets/js/sd-engine.js?v=4"></script>
   <script src="assets/js/model-data.js?v=4"></script>
   <script src="assets/js/model-2026.js?v=5"></script>
-  <script src="assets/js/sandbox.js?v=7"></script>
+  <script src="assets/js/server-config.js"></script>
+  <script src="assets/js/sandbox.js?v=8"></script>
 </body>
 </html>
